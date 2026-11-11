@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verificar correo | Los Patos</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="header">
+    <div class="logo">
+        <a href="index.html">Los Patos</a>
+    </div>
+
+    <nav class="navbar">
+        <a href="index.html">Inicio</a>
+        <a href="catalogo.html">Productos</a>
+        <a href="login.html">iniciar sesión</a>
+    </nav>
+</header>
+
+<main class="login-container">
+
+    <h1>Verificá tu correo</h1>
+
+    <p class="descripcion">
+        Te enviamos un código de 6 dígitos a tu correo electrónico.
+        Ingresalo acá abajo para activar tu cuenta y recibir tus comprobantes.
+    </p>
+
+    <form id="formulario-verificar" action="/verificar-email" method="POST">
+
+        <div class="form-group">
+            <label for="email">correo electrónico</label>
+            <input type="email" id="email" name="email" required readonly>
+        </div>
+
+        <div class="form-group">
+            <label for="codigo">código de 6 dígitos</label>
+            <input
+                type="text"
+                id="codigo"
+                name="codigo"
+                required
+                minlength="6"
+                maxlength="6"
+                pattern="^[0-9]{6}$"
+                placeholder="Ej: 482910"
+                autocomplete="one-time-code"
+                title="Ingresá los 6 números que recibiste por correo">
+            <p class="error" id="mensaje-estado" role="alert"></p>
+        </div>
+
+        <button type="submit" class="boton">
+            Activar mi cuenta
+        </button>
+
+    </form>
+
+    <div class="enlace" style="margin-top: 16px;">
+        ¿No te llegó el correo? Revisá la carpeta de Spam o
+        <button type="button" id="btn-reenviar" style="background:none;border:none;color:inherit;text-decoration:underline;cursor:pointer;padding:0;font:inherit;">
+            solicitar un nuevo código
+        </button>
+    </div>
+
+    <footer>
+        © 2026 Los Patos. Todos los derechos reservados.
+    </footer>
+
+</main>
+
+<script>
+    const params = new URLSearchParams(window.location.search);
+    const emailParam = params.get('email') || '';
+    const inputEmail = document.getElementById('email');
+    const formulario = document.getElementById('formulario-verificar');
+    const mensajeEstado = document.getElementById('mensaje-estado');
+    const btnReenviar = document.getElementById('btn-reenviar');
+
+    if (emailParam) {
+        inputEmail.value = emailParam;
+    } else {
+        inputEmail.removeAttribute('readonly');
+    }
+
+    formulario.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        mensajeEstado.style.color = '';
+        mensajeEstado.textContent = '';
+
+        try {
+            const respuesta = await fetch('/verificar-email', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/x-www-form-urlencoded'
+                },
+                body: new URLSearchParams(new FormData(formulario))
+            });
+
+            if (respuesta.redirected) {
+                window.location.href = respuesta.url;
+                return;
+            }
+
+            const datos = await respuesta.json().catch(() => ({}));
+            mensajeEstado.textContent = datos.error || 'Código incorrecto. Intentá nuevamente.';
+        } catch {
+            mensajeEstado.textContent = 'No se pudo conectar con el servidor.';
+        }
+    });
+
+    btnReenviar.addEventListener('click', async () => {
+        const correo = inputEmail.value.trim();
+        if (!correo) {
+            mensajeEstado.textContent = 'Ingresá tu correo electrónico primero.';
+            return;
+        }
+
+        btnReenviar.disabled = true;
+        mensajeEstado.textContent = 'Enviando nuevo código...';
+
+        try {
+            const res = await fetch('/reenviar-codigo', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: correo })
+            });
+            const datos = await res.json().catch(() => ({}));
+
+            if (!res.ok) {
+                mensajeEstado.style.color = '';
+                mensajeEstado.textContent = datos.error || 'No se pudo reenviar el código.';
+            } else {
+                mensajeEstado.style.color = '#20834c';
+                mensajeEstado.textContent = datos.mensaje || '¡Nuevo código enviado! Revisá tu bandeja de entrada.';
+            }
+        } catch {
+            mensajeEstado.textContent = 'Error de conexión al reenviar el código.';
+        } finally {
+            setTimeout(() => { btnReenviar.disabled = false; }, 15000);
+        }
+    });
+</script>
+
+</body>
+</html>
+

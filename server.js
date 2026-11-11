@@ -1,0 +1,1457 @@
+require('dotenv').config();
+
+const crypto = require('crypto');
+const dns = require('dns').promises;
+const path = require('path');
+const { promisify } = require('util');
+const express = require('express');
+const session = require('express-session');
+const nodemailer = require('nodemailer');
+const poolConexiones = require('./db');
+
+const scrypt = promisify(crypto.scrypt);
+const app = express();
+
+if (!process.env.SECRETO_SESION) {
+  throw new Error('Falta SECRETO_SESION en el archivo .env');
+}
+
+// Necesario para que las cookies de sesión funcionen detrás del HTTPS de Render
+app.set('trust proxy', 1);
+
+const transporter =
+  process.env.EMAIL_USUARIO && process.env.EMAIL_PASSWORD
+    ? nodemailer.createTransport({
+        service: 'gmail',
+        auth: {
+          user: process.env.EMAIL_USUARIO.trim(),
+          pass: process.env.EMAIL_PASSWORD.replace(/\s+/g, '')
+        }
+      })
+    : null;
+
+app.use(express.urlencoded({ extended: false }));
+app.use(express.json());
+
+app.use(session({
+  secret: process.env.SECRETO_SESION,
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 1000 * 60 * 60 * 8
+  }
+}));
+
+// Soporta tanto 'Publico' como 'publico' en servidores Linux
+app.use(express.static(path.join(__dirname, 'Publico')));
+app.use(express.static(path.join(__dirname, 'publico')));
+
+// ---------- UTILIDADES ----------
+
+async function hashearClave(clave) {
+  const sal = crypto.randomBytes(16);
+  const hash = await scrypt(clave, sal, 64);
+  return `${sal.toString('hex')}:${hash.toString('hex')}`;
+}
+
+async function claveCorrecta(clave, guardado) {
+  const [sal, hash] = guardado.split(':');
+  const calculado = await scrypt(
+    clave,
+    Buffer.from(sal, 'hex'),
+    64
+  );
+  return crypto.timingSafeEqual(
+    calculado,
+    Buffer.from(hash, 'hex')
+  );
+}
+
+function responderError(res, codigo, mensaje) {
+  if (res.req.accepts(['html', 'json']) === 'json') {
+    return res.status(codigo).json({ error: mensaje });
+  }
+  res.status(codigo).send(
+    `${mensaje}. <a href="javascript:history.back()">Volver</a>`
+  );
+}
+
+function iniciarSesion(req, res, usuario) {
+  req.session.regenerate((error) => {
+    if (error) {
+      return responderError(res, 500, 'Error al iniciar sesión');
+    }
+    req.session.usuario_id = usuario.id;
+    req.session.rol = usuario.rol;
+    res.redirect('/index.html');
+  });
+}
+
+const texto = (valor, maximo) =>
+  typeof valor === 'string' &&
+  valor.trim().length > 0 &&
+  valor.length <= maximo;
+
+function exigirSesion(req, res, next) {
+  if (!req.session.usuario_id) {
+    return res.status(401).json({
+      error: 'Iniciá sesión o registrate para comprar.'
+    });
+  }
+  next();
+}
+
+function redondear(n) {
+  return Math.round(n * 100) / 100;
+}
+
+function formatoMoneda(valor) {
+  return Number(valor).toLocaleString('es-AR', {
+    style: 'currency',
+    currency: 'ARS'
+  });
+}
+
+function capitalizarTexto(cadena) {
+  return String(cadena)
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/(^|\s)\S/g, (letra) => letra.toUpperCase());
+}
+
+const regexSoloLetras = /^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,100}$/;
+const regexEmail = /^(?=[^@]*[A-Za-z])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/;
+const regexTelefono = /^(?!.*(\d)\1{6})\+?[0-9]{8,15}$/;
+const regexCalle = /^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)(?=.*[A-Za-zÁÉÍÓÚáéíóúÑñ])[A-Za-zÁÉÍÓÚáéíóúÑñ0-9\s\.]{3,150}$/;
+const regexAltura = /^([0-9]{1,6}|s\/n)$/i;
+const regexUbicacion = /^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)[A-Za-zÁÉÍÓÚáéíóúÑñ\s\.]{3,100}$/;
+const regexCP = /^([0-9]{4}|[A-Za-z][0-9]{4}[A-Za-z]{0,3})$/;
+
+const DOMINIOS_BLOQUEADOS = new Set([
+  'web.com',
+  'test.com',
+  'example.com',
+  'ejemplo.com',
+  '123.com',
+  'abc.com',
+  'mail.com',
+  'email.com',
+  'yopmail.com',
+  'tempmail.com',
+  '10minutemail.com',
+  'guerrillamail.com',
+  'mailinator.com',
+  'trashmail.com',
+  'sharklasers.com',
+  'getnada.com',
+  'temp-mail.org'
+]);
+
+const PROVINCIAS_VALIDAS = new Set([
+  'Ciudad Autónoma de Buenos Aires',
+  'Buenos Aires',
+  'Catamarca',
+  'Chaco',
+  'Chubut',
+  'Córdoba',
+  'Corrientes',
+  'Entre Ríos',
+  'Formosa',
+  'Jujuy',
+  'La Pampa',
+  'La Rioja',
+  'Mendoza',
+  'Misiones',
+  'Neuquén',
+  'Río Negro',
+  'Salta',
+  'San Juan',
+  'San Luis',
+  'Santa Cruz',
+  'Santa Fe',
+  'Santiago del Estero',
+  'Tierra del Fuego',
+  'Tucumán'
+]);
+
+async function esCorreoConServidorReal(email) {
+  const partes = String(email).trim().toLowerCase().split('@');
+  if (partes.length !== 2) return false;
+  const dominio = partes[1];
+
+  if (DOMINIOS_BLOQUEADOS.has(dominio)) {
+    return false;
+  }
+
+  try {
+    const registrosMx = await dns.resolveMx(dominio);
+    return (
+      Array.isArray(registrosMx) &&
+      registrosMx.length > 0 &&
+      registrosMx.some((r) => r.exchange && r.exchange.trim().length > 0)
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function enviarEmailVerificacion(emailDestino, nombreCliente, codigo) {
+  if (!transporter) {
+    throw new Error('Falta configurar EMAIL_USUARIO y EMAIL_PASSWORD en .env');
+  }
+
+  await transporter.sendMail({
+    from: `"Los Patos Tienda" <${process.env.EMAIL_USUARIO.trim()}>`,
+    to: emailDestino,
+    subject: `Tu código de verificación es ${codigo} | Los Patos`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e0e0e0; border-radius: 10px; color: #222;">
+        <h2 style="margin-top: 0; color: #1f3b2c;">¡Hola, ${nombreCliente}!</h2>
+        <p>Gracias por registrarte en <strong>Los Patos</strong>. Para validar que este correo es tuyo y poder enviarte tus comprobantes de compra, ingresá el siguiente código de 6 dígitos en la página:</p>
+        <div style="margin: 24px 0; padding: 16px; background: #f4f7f5; border-radius: 8px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #1f3b2c;">
+          ${codigo}
+        </div>
+        <p style="font-size: 13px; color: #666;">Si no creaste una cuenta en Los Patos, podés ignorar este mensaje.</p>
+      </div>
+    `
+  });
+}
+
+async function enviarComprobantePedido(pedido) {
+  if (!transporter) return;
+
+  const filasHtml = pedido.items
+    .map(
+      (item) => `
+      <tr>
+        <td style="padding: 8px 0; border-bottom: 1px solid #eee;">
+          <strong>${item.nombre}</strong> × ${item.cantidad}<br>
+          <small style="color: #666;">${item.nombre_variante || 'Variante única'}</small>
+        </td>
+        <td style="padding: 8px 0; border-bottom: 1px solid #eee; text-align: right;">
+          ${formatoMoneda(item.subtotal)}
+        </td>
+      </tr>`
+    )
+    .join('');
+
+  const filaDescuentoHtml =
+    pedido.descuento > 0
+      ? `<tr>
+          <td style="padding: 6px 0; color: #20834c;">Descuento primera compra (10% OFF)</td>
+          <td style="padding: 6px 0; text-align: right; color: #20834c;">- ${formatoMoneda(pedido.descuento)}</td>
+        </tr>`
+      : '';
+
+  const baseUrl = (process.env.URL_BASE || 'http://localhost:3000').replace(/\/+$/, '');
+  const urlComprobante = `${baseUrl}/confirmacion.html?pedido=${encodeURIComponent(
+    pedido.numero
+  )}&token=${encodeURIComponent(pedido.token)}`;
+
+  await transporter.sendMail({
+    from: `"Los Patos Tienda" <${process.env.EMAIL_USUARIO.trim()}>`,
+    to: pedido.email,
+    subject: `Comprobante de tu pedido #${pedido.numero} | Los Patos`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e0e0e0; border-radius: 10px; color: #222;">
+        <h2 style="margin-top: 0; color: #1f3b2c;">¡Gracias por tu compra, ${pedido.cliente}!</h2>
+        <p>Tu pedido <strong>#${pedido.numero}</strong> fue registrado correctamente en <strong>Los Patos</strong>.</p>
+        
+        <h3 style="border-bottom: 2px solid #1f3b2c; padding-bottom: 6px;">Detalle del pedido</h3>
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
+          ${filasHtml}
+          <tr>
+            <td style="padding: 8px 0 4px;">Subtotal</td>
+            <td style="padding: 8px 0 4px; text-align: right;">${formatoMoneda(pedido.subtotal)}</td>
+          </tr>
+          ${filaDescuentoHtml}
+          <tr>
+            <td style="padding: 4px 0;">Envío</td>
+            <td style="padding: 4px 0; text-align: right;">${pedido.envio > 0 ? formatoMoneda(pedido.envio) : 'Gratis'}</td>
+          </tr>
+          <tr>
+            <td style="padding: 10px 0; font-size: 18px; font-weight: bold; border-top: 2px solid #ddd;">Total</td>
+            <td style="padding: 10px 0; font-size: 18px; font-weight: bold; text-align: right; border-top: 2px solid #ddd;">${formatoMoneda(pedido.total)}</td>
+          </tr>
+        </table>
+
+        <p style="margin: 6px 0;"><strong>Método de pago:</strong> ${
+          pedido.pago === 'transferencia' ? 'Transferencia bancaria' : 'Efectivo al retirar en el local'
+        }</p>
+        <p style="margin: 6px 0;"><strong>Entrega:</strong> ${
+          pedido.entrega === 'domicilio' ? `Envío a domicilio (${pedido.direccion})` : 'Retiro en el local'
+        }</p>
+        ${pedido.nota ? `<p style="margin: 6px 0;"><strong>Nota:</strong> ${pedido.nota}</p>` : ''}
+
+        <div style="margin-top: 24px; text-align: center;">
+          <a href="${urlComprobante}" style="display: inline-block; padding: 12px 20px; background: #1f3b2c; color: #fff; text-decoration: none; border-radius: 6px; font-weight: bold;">
+            Ver comprobante online
+          </a>
+        </div>
+      </div>
+    `
+  });
+}
+
+// ---------- REGISTRO CON VERIFICACIÓN REAL DE EMAIL ----------
+
+app.post('/registro', async (req, res) => {
+  const b = req.body;
+
+  if (
+    !texto(b.nombre, 100) ||
+    !regexSoloLetras.test(b.nombre.trim()) ||
+    !texto(b.apellido, 100) ||
+    !regexSoloLetras.test(b.apellido.trim())
+  ) {
+    return responderError(res, 400, 'Ingresá un nombre y apellido reales (solo letras, sin repeticiones inválidas)');
+  }
+
+  const emailLimpio = texto(b.email, 150) ? b.email.trim().toLowerCase() : '';
+
+  if (!emailLimpio || !regexEmail.test(emailLimpio)) {
+    return responderError(res, 400, 'Correo electrónico inválido (debe incluir letras antes del @)');
+  }
+
+  if (!(await esCorreoConServidorReal(emailLimpio))) {
+    return responderError(
+      res,
+      400,
+      'El correo ingresado no pertenece a un proveedor de correo real o válido. Usá un correo verdadero (ej: Gmail, Outlook, Yahoo, etc.)'
+    );
+  }
+
+  if (
+    !texto(b.telefono, 30) ||
+    !regexTelefono.test(b.telefono.trim())
+  ) {
+    return responderError(res, 400, 'Ingresá un teléfono válido (solo números, entre 8 y 15 dígitos)');
+  }
+
+  if (
+    typeof b.password !== 'string' ||
+    b.password.length < 8 ||
+    b.password.length > 200
+  ) {
+    return responderError(
+      res,
+      400,
+      'La contraseña debe tener entre 8 y 200 caracteres'
+    );
+  }
+
+  if (b.password !== b.confirmar_password) {
+    return responderError(res, 400, 'Las contraseñas no coinciden');
+  }
+
+  if (
+    !texto(b.calle, 150) ||
+    !regexCalle.test(b.calle.trim()) ||
+    !texto(b.numero, 20) ||
+    !regexAltura.test(b.numero.trim()) ||
+    !texto(b.ciudad, 100) ||
+    !regexUbicacion.test(b.ciudad.trim()) ||
+    !texto(b.provincia, 100) ||
+    !PROVINCIAS_VALIDAS.has(b.provincia.trim()) ||
+    !texto(b.codigo_postal, 20) ||
+    !regexCP.test(b.codigo_postal.trim())
+  ) {
+    return responderError(res, 400, 'Completá una calle, altura, ciudad, provincia válida de la lista y código postal real');
+  }
+
+  if (!b.terminos || !b.privacidad) {
+    return responderError(
+      res,
+      400,
+      'Tenés que aceptar los términos y la política de privacidad'
+    );
+  }
+
+  let conexion;
+
+  try {
+    conexion = await poolConexiones.getConnection();
+    const hashClave = await hashearClave(b.password);
+    const codigoVerificacion = String(crypto.randomInt(100000, 1000000));
+    const nombreFormateado = capitalizarTexto(b.nombre);
+
+    await conexion.beginTransaction();
+
+    const [resultado] = await conexion.query(
+      `INSERT INTO usuarios
+       (email, password_hash, nombre, apellido, telefono, rol, codigo_verificacion, activo,
+        creado_en, actualizado_en)
+       VALUES (?, ?, ?, ?, ?, 'cliente', ?, 0, NOW(), NOW())`,
+      [
+        emailLimpio,
+        hashClave,
+        nombreFormateado,
+        capitalizarTexto(b.apellido),
+        b.telefono.trim(),
+        codigoVerificacion
+      ]
+    );
+
+    await conexion.query(
+      `INSERT INTO direcciones
+       (usuario_id, nombre_referencia, calle, numero,
+        piso_departamento, ciudad, provincia, codigo_postal,
+        es_predeterminada, creado_en)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [
+        resultado.insertId,
+        b.nombre_referencia ? capitalizarTexto(b.nombre_referencia) : null,
+        capitalizarTexto(b.calle),
+        b.numero.trim().toUpperCase(),
+        b.piso_departamento ? b.piso_departamento.trim().toUpperCase() : null,
+        capitalizarTexto(b.ciudad),
+        b.provincia.trim(),
+        b.codigo_postal.trim().toUpperCase(),
+        b.es_predeterminada === '1'
+      ]
+    );
+
+    await enviarEmailVerificacion(emailLimpio, nombreFormateado, codigoVerificacion);
+
+    await conexion.commit();
+
+    res.redirect(`/verificar.html?email=${encodeURIComponent(emailLimpio)}`);
+
+  } catch (error) {
+    if (conexion) await conexion.rollback().catch(() => {});
+
+    if (error.code === 'ER_DUP_ENTRY') {
+      return responderError(res, 409, 'Ese correo ya está registrado');
+    }
+
+    console.error('Error en registro:', error);
+    responderError(
+      res,
+      500,
+      'No se pudo enviar el correo de verificación. Revisá que el correo exista y que EMAIL_USUARIO / EMAIL_PASSWORD estén bien configurados'
+    );
+
+  } finally {
+    if (conexion) conexion.release();
+  }
+});
+
+// ---------- VERIFICAR CÓDIGO DE CORREO ----------
+
+app.post('/verificar-email', async (req, res) => {
+  const email = texto(req.body?.email, 150) ? req.body.email.trim().toLowerCase() : '';
+  const codigo = typeof req.body?.codigo === 'string' ? req.body.codigo.trim() : '';
+
+  if (!email || !/^[0-9]{6}$/.test(codigo)) {
+    return responderError(res, 400, 'Ingresá tu correo y el código de 6 dígitos');
+  }
+
+  try {
+    const [filas] = await poolConexiones.query(
+      `SELECT id, rol, activo, codigo_verificacion
+       FROM usuarios
+       WHERE email = ?`,
+      [email]
+    );
+
+    const usuario = filas[0];
+
+    if (!usuario) {
+      return responderError(res, 404, 'No encontramos una cuenta con ese correo');
+    }
+
+    if (usuario.activo) {
+      return iniciarSesion(req, res, usuario);
+    }
+
+    if (!usuario.codigo_verificacion || usuario.codigo_verificacion !== codigo) {
+      return responderError(res, 400, 'El código ingresado es incorrecto');
+    }
+
+    await poolConexiones.query(
+      `UPDATE usuarios
+       SET activo = 1, codigo_verificacion = NULL, actualizado_en = NOW()
+       WHERE id = ?`,
+      [usuario.id]
+    );
+
+    iniciarSesion(req, res, usuario);
+
+  } catch (error) {
+    console.error('Error al verificar email:', error);
+    responderError(res, 500, 'Error al verificar el código');
+  }
+});
+
+// ---------- REENVIAR CÓDIGO DE VERIFICACIÓN ----------
+
+app.post('/reenviar-codigo', async (req, res) => {
+  const email = texto(req.body?.email, 150) ? req.body.email.trim().toLowerCase() : '';
+
+  if (!email) {
+    return res.status(400).json({ error: 'Correo inválido' });
+  }
+
+  try {
+    const [filas] = await poolConexiones.query(
+      `SELECT id, nombre, activo
+       FROM usuarios
+       WHERE email = ?`,
+      [email]
+    );
+
+    const usuario = filas[0];
+    if (!usuario) {
+      return res.status(404).json({ error: 'No existe un registro pendiente con ese correo' });
+    }
+
+    if (usuario.activo) {
+      return res.status(400).json({ error: 'Esta cuenta ya está verificada. Podés iniciar sesión.' });
+    }
+
+    const nuevoCodigo = String(crypto.randomInt(100000, 1000000));
+
+    await poolConexiones.query(
+      `UPDATE usuarios
+       SET codigo_verificacion = ?, actualizado_en = NOW()
+       WHERE id = ?`,
+      [nuevoCodigo, usuario.id]
+    );
+
+    await enviarEmailVerificacion(email, usuario.nombre, nuevoCodigo);
+
+    res.json({ mensaje: '¡Nuevo código enviado! Revisá tu correo.' });
+
+  } catch (error) {
+    console.error('Error al reenviar código:', error);
+    res.status(500).json({ error: 'No se pudo enviar el correo en este momento.' });
+  }
+});
+
+// ---------- INICIAR SESIÓN ----------
+
+app.post('/login', async (req, res) => {
+  const { email, password } = req.body;
+
+  if (
+    !texto(email, 150) ||
+    typeof password !== 'string' ||
+    password.length > 200
+  ) {
+    return responderError(res, 400, 'Datos inválidos');
+  }
+
+  try {
+    const emailLimpio = email.trim().toLowerCase();
+
+    const [filas] = await poolConexiones.query(
+      `SELECT id, password_hash, rol, activo
+       FROM usuarios
+       WHERE email = ?`,
+      [emailLimpio]
+    );
+
+    const usuario = filas[0];
+
+    if (
+      !usuario ||
+      !usuario.password_hash ||
+      !(await claveCorrecta(password, usuario.password_hash))
+    ) {
+      return responderError(
+        res,
+        401,
+        'Correo o contraseña incorrectos'
+      );
+    }
+
+    if (!usuario.activo) {
+      return responderError(
+        res,
+        403,
+        'Tu cuenta todavía no está verificada. Revisá el código enviado a tu correo en /verificar.html?email=' +
+          encodeURIComponent(emailLimpio)
+      );
+    }
+
+    iniciarSesion(req, res, usuario);
+
+  } catch (error) {
+    console.error(error);
+    responderError(res, 500, 'Error al iniciar sesión');
+  }
+});
+
+// ---------- CERRAR SESIÓN ----------
+
+app.post('/logout', (req, res) => {
+  req.session.destroy((error) => {
+    if (error) {
+      return responderError(res, 500, 'Error al cerrar sesión');
+    }
+
+    res.clearCookie('connect.sid');
+    res.redirect('/index.html');
+  });
+});
+
+// ---------- USUARIO ACTUAL ----------
+
+app.get('/api/yo', async (req, res) => {
+  if (!req.session.usuario_id) {
+    return res.status(401).json({ error: 'No autenticado' });
+  }
+
+  try {
+    const [filas] = await poolConexiones.query(
+      `SELECT id, email, nombre, apellido, rol
+       FROM usuarios WHERE id = ?`,
+      [req.session.usuario_id]
+    );
+
+    if (!filas.length) {
+      return res.status(401).json({ error: 'Usuario no encontrado' });
+    }
+
+    res.json(filas[0]);
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Error al obtener el usuario' });
+  }
+});
+
+// ---------- CATEGORÍAS ----------
+
+app.get('/api/categorias', async (req, res) => {
+  try {
+    const [categorias] = await poolConexiones.query(
+      `SELECT id, categoria_padre_id, nombre, slug, descripcion
+       FROM categorias WHERE activa = TRUE`
+    );
+
+    res.json(categorias);
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Error al obtener categorías' });
+  }
+});
+
+// ---------- TODOS LOS PRODUCTOS ----------
+
+app.get('/api/productos', async (req, res) => {
+  const slugCategoria =
+    typeof req.query.categoria === 'string'
+      ? req.query.categoria
+      : null;
+
+  try {
+    const [productos] = await poolConexiones.query(
+      `SELECT
+         p.id,
+         p.nombre,
+         p.descripcion,
+         p.precio_base,
+         p.imagen,
+         c.nombre AS categoria
+       FROM productos p
+       JOIN categorias c ON c.id = p.categoria_id
+       WHERE p.activo = TRUE
+         AND c.activa = TRUE
+         AND (? IS NULL OR c.slug = ?)
+       LIMIT 100`,
+      [slugCategoria, slugCategoria]
+    );
+
+    res.json(productos);
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Error al obtener productos' });
+  }
+});
+
+// ---------- DETALLE DE PRODUCTO ----------
+
+app.get('/api/productos/:id', async (req, res) => {
+  const id = Number(req.params.id);
+
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID inválido' });
+  }
+
+  try {
+    const [productos] = await poolConexiones.query(
+      `SELECT id, categoria_id, nombre, descripcion,
+              precio_base, imagen
+       FROM productos
+       WHERE id = ? AND activo = TRUE`,
+      [id]
+    );
+
+    if (!productos.length) {
+      return res.status(404).json({
+        error: 'Producto no encontrado'
+      });
+    }
+
+    const [variantes] = await poolConexiones.query(
+      `SELECT
+         v.id,
+         v.sku,
+         v.nombre_variante,
+         COALESCE(v.precio_override, ?) AS precio,
+         COALESCE(
+           i.cantidad_disponible - i.cantidad_reservada,
+           0
+         ) AS stock
+       FROM variantes_producto v
+       LEFT JOIN inventario i ON i.variante_id = v.id
+       WHERE v.producto_id = ?
+         AND v.activo = TRUE`,
+      [productos[0].precio_base, id]
+    );
+
+    res.json({
+      ...productos[0],
+      variantes
+    });
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Error al obtener el producto' });
+  }
+});
+
+// ---------- CARRITO ----------
+
+function carritoSesion(req) {
+  if (!req.session.carrito) {
+    req.session.carrito = {};
+  }
+  return req.session.carrito;
+}
+
+function guardarSesion(req) {
+  return new Promise((resolve, reject) => {
+    req.session.save((error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
+async function carritoCompleto(req) {
+  const guardado = carritoSesion(req);
+
+  const ids = Object.keys(guardado).filter(
+    id => Number.isSafeInteger(Number(id)) && Number(id) > 0
+  );
+
+  if (!ids.length) {
+    return { items: [], unidades: 0, subtotal: 0 };
+  }
+
+  const signos = ids.map(() => '?').join(',');
+
+  const [filas] = await poolConexiones.query(
+    `SELECT
+       v.id AS variante_id,
+       v.nombre_variante,
+       p.id AS producto_id,
+       p.nombre,
+       p.imagen,
+       c.nombre AS categoria,
+       COALESCE(v.precio_override, p.precio_base) AS precio,
+       COALESCE(
+         i.cantidad_disponible - i.cantidad_reservada,
+         0
+       ) AS stock
+     FROM variantes_producto v
+     JOIN productos p ON p.id = v.producto_id AND p.activo = 1
+     JOIN categorias c ON c.id = p.categoria_id AND c.activa = 1
+     LEFT JOIN inventario i ON i.variante_id = v.id
+     WHERE v.activo = 1 AND v.id IN (${signos})`,
+    ids
+  );
+
+  const items = filas.map(f => {
+    const cantidad = Number(guardado[f.variante_id]);
+    const precio = Number(f.precio);
+
+    return {
+      ...f,
+      precio,
+      stock: Math.max(0, Number(f.stock)),
+      cantidad,
+      subtotal: redondear(precio * cantidad)
+    };
+  }).filter(f =>
+    Number.isInteger(f.cantidad) && f.cantidad > 0
+  );
+
+  const subtotal = redondear(
+    items.reduce((s, f) => s + f.subtotal, 0)
+  );
+
+  return {
+    items,
+    unidades: items.reduce((s, f) => s + f.cantidad, 0),
+    subtotal
+  };
+}
+
+function cantidadValida(valor) {
+  return Number.isInteger(valor) && valor >= 1 && valor <= 99;
+}
+
+async function existeVarianteDisponible(id) {
+  const [filas] = await poolConexiones.query(
+    `SELECT
+       COALESCE(
+         i.cantidad_disponible - i.cantidad_reservada,
+         0
+       ) AS stock
+     FROM variantes_producto v
+     JOIN productos p ON p.id = v.producto_id
+     JOIN categorias c ON c.id = p.categoria_id
+     LEFT JOIN inventario i ON i.variante_id = v.id
+     WHERE v.id = ?
+       AND v.activo = 1
+       AND p.activo = 1
+       AND c.activa = 1`,
+    [id]
+  );
+
+  return filas.length
+    ? Math.max(0, Number(filas[0].stock))
+    : null;
+}
+
+// ---------- CONSULTAR CARRITO ----------
+
+app.get('/api/carrito', async (req, res) => {
+  try {
+    res.json(await carritoCompleto(req));
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      error: 'No se pudo cargar el carrito'
+    });
+  }
+});
+
+// ---------- AGREGAR AL CARRITO ----------
+
+app.post('/api/carrito', exigirSesion, async (req, res) => {
+  const id = Number(req.body?.variante_id);
+  const cantidad = Number(req.body?.cantidad);
+
+  if (
+    !Number.isSafeInteger(id) ||
+    id < 1 ||
+    !cantidadValida(cantidad)
+  ) {
+    return res.status(400).json({
+      error: 'Variante o cantidad inválida'
+    });
+  }
+
+  try {
+    const stock = await existeVarianteDisponible(id);
+
+    if (stock === null) {
+      return res.status(404).json({
+        error: 'La variante no existe'
+      });
+    }
+
+    const carrito = carritoSesion(req);
+    const nuevaCantidad = (Number(carrito[id]) || 0) + cantidad;
+
+    if (nuevaCantidad > stock) {
+      return res.status(409).json({
+        error: `Stock insuficiente. Disponible: ${stock}`
+      });
+    }
+
+    if (nuevaCantidad > 99) {
+      return res.status(400).json({
+        error: 'Máximo 99 unidades por variante'
+      });
+    }
+
+    carrito[id] = nuevaCantidad;
+
+    await guardarSesion(req);
+    res.json(await carritoCompleto(req));
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      error: 'No se pudo agregar el producto'
+    });
+  }
+});
+
+// ---------- ACTUALIZAR CANTIDAD ----------
+
+app.patch('/api/carrito/:id', exigirSesion, async (req, res) => {
+  const id = Number(req.params.id);
+  const cantidad = Number(req.body?.cantidad);
+
+  if (
+    !Number.isSafeInteger(id) ||
+    id < 1 ||
+    !cantidadValida(cantidad)
+  ) {
+    return res.status(400).json({
+      error: 'Cantidad inválida'
+    });
+  }
+
+  try {
+    const carrito = carritoSesion(req);
+
+    if (!carrito[id]) {
+      return res.status(404).json({
+        error: 'No está en el carrito'
+      });
+    }
+
+    const stock = await existeVarianteDisponible(id);
+
+    if (stock === null || cantidad > stock) {
+      return res.status(409).json({
+        error: `Stock insuficiente. Disponible: ${stock ?? 0}`
+      });
+    }
+
+    carrito[id] = cantidad;
+
+    await guardarSesion(req);
+    res.json(await carritoCompleto(req));
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      error: 'No se pudo actualizar la cantidad'
+    });
+  }
+});
+
+// ---------- ELIMINAR PRODUCTO ----------
+
+app.delete('/api/carrito/:id', exigirSesion, async (req, res) => {
+  const id = Number(req.params.id);
+
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({
+      error: 'Variante inválida'
+    });
+  }
+
+  try {
+    delete carritoSesion(req)[id];
+
+    await guardarSesion(req);
+    res.json(await carritoCompleto(req));
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      error: 'No se pudo eliminar el producto'
+    });
+  }
+});
+
+// ---------- CHECKOUT Y PEDIDOS ----------
+
+const COSTO_ENVIO = 3500;
+
+const valido = (valor, maximo) =>
+  typeof valor === 'string' &&
+  valor.trim().length > 0 &&
+  valor.trim().length <= maximo;
+
+// ---------- RESUMEN DEL CHECKOUT ----------
+
+app.get('/api/checkout/resumen', exigirSesion, async (req, res) => {
+  try {
+    const carrito = await carritoCompleto(req);
+
+    if (!carrito.items.length) {
+      return res.status(400).json({
+        error: 'El carrito está vacío.'
+      });
+    }
+
+    if (
+      carrito.items.some(
+        item => item.cantidad > item.stock
+      )
+    ) {
+      return res.status(409).json({
+        error: 'Uno de los productos no tiene stock suficiente.'
+      });
+    }
+
+    const entrega = req.query.entrega;
+
+    if (!['retiro', 'domicilio'].includes(entrega)) {
+      return res.status(400).json({
+        error: 'Método de entrega inválido.'
+      });
+    }
+
+    const usuarioId = req.session.usuario_id;
+
+    const [pedidos] = await poolConexiones.query(
+      `SELECT COUNT(*) AS total
+       FROM pedidos_web
+       WHERE usuario_id = ?`,
+      [usuarioId]
+    );
+
+    const primeraCompra = Number(pedidos[0].total) === 0;
+
+    const subtotal = redondear(carrito.subtotal);
+
+    const descuento = primeraCompra
+      ? redondear(subtotal * 0.10)
+      : 0;
+
+    const envio = entrega === 'domicilio'
+      ? COSTO_ENVIO
+      : 0;
+
+    const total = redondear(
+      subtotal - descuento + envio
+    );
+
+    res.json({
+      subtotal,
+      primeraCompra,
+      descuento,
+      envio,
+      total
+    });
+
+  } catch (error) {
+    console.error('Error resumen checkout:', error);
+
+    res.status(500).json({
+      error: 'No se pudo calcular el resumen del pedido.'
+    });
+  }
+});
+
+// ---------- CONFIRMAR PEDIDO Y ENVIAR COMPROBANTE POR EMAIL ----------
+
+app.post('/api/pedidos', exigirSesion, async (req, res) => {
+  const b = req.body || {};
+
+  if (
+    !valido(b.cliente, 120) ||
+    !regexSoloLetras.test(b.cliente.trim()) ||
+    !valido(b.email, 150) ||
+    !regexEmail.test(b.email.trim()) ||
+    !valido(b.telefono, 40) ||
+    !regexTelefono.test(b.telefono.trim())
+  ) {
+    return res.status(400).json({
+      error: 'Completá nombre (solo letras), correo electrónico y teléfono (solo números) válidos.'
+    });
+  }
+
+  if (
+    !['transferencia', 'efectivo'].includes(b.pago) ||
+    !['retiro', 'domicilio'].includes(b.entrega)
+  ) {
+    return res.status(400).json({
+      error: 'Seleccioná un método de pago y de entrega.'
+    });
+  }
+
+  if (b.pago === 'efectivo' && b.entrega !== 'retiro') {
+    return res.status(400).json({
+      error: 'El pago en efectivo es solo al retirar en el local.'
+    });
+  }
+
+  if (
+    b.entrega === 'domicilio' &&
+    (!valido(b.direccion, 240) || !regexCalle.test(b.direccion.trim()))
+  ) {
+    return res.status(400).json({
+      error: 'Ingresá una dirección de entrega válida.'
+    });
+  }
+
+  if (
+    b.nota != null &&
+    (typeof b.nota !== 'string' || b.nota.length > 500)
+  ) {
+    return res.status(400).json({
+      error: 'Nota demasiado larga.'
+    });
+  }
+
+  const guardado = req.session.carrito || {};
+  const ids = Object.keys(guardado).map(Number);
+
+  if (
+    !ids.length ||
+    ids.some(id => !Number.isSafeInteger(id) || id <= 0)
+  ) {
+    return res.status(400).json({
+      error: 'El carrito está vacío o es inválido.'
+    });
+  }
+
+  ids.sort((a, b) => a - b);
+
+  let conexion;
+  let confirmada = false;
+
+  try {
+    conexion = await poolConexiones.getConnection();
+    await conexion.beginTransaction();
+
+    const usuarioId = req.session.usuario_id;
+
+    const [usuarios] = await conexion.query(
+      'SELECT id FROM usuarios WHERE id = ? FOR UPDATE',
+      [usuarioId]
+    );
+
+    if (!usuarios.length) {
+      throw Object.assign(
+        new Error('Usuario no encontrado.'),
+        { http: 401 }
+      );
+    }
+
+    const items = [];
+
+    for (const id of ids) {
+      const cantidad = Number(guardado[id]);
+
+      if (
+        !Number.isInteger(cantidad) ||
+        cantidad < 1 ||
+        cantidad > 99
+      ) {
+        throw Object.assign(
+          new Error('Cantidad inválida en el carrito.'),
+          { http: 400 }
+        );
+      }
+
+      const [filas] = await conexion.query(
+        `SELECT
+           v.id AS variante_id,
+           v.nombre_variante,
+           p.nombre,
+           COALESCE(v.precio_override, p.precio_base) AS precio,
+           COALESCE(
+             i.cantidad_disponible - i.cantidad_reservada,
+             0
+           ) AS stock,
+           i.variante_id AS tiene_inventario
+         FROM variantes_producto v
+         INNER JOIN productos p
+           ON p.id = v.producto_id AND p.activo = 1
+         INNER JOIN categorias c
+           ON c.id = p.categoria_id AND c.activa = 1
+         LEFT JOIN inventario i
+           ON i.variante_id = v.id
+         WHERE v.id = ? AND v.activo = 1
+         FOR UPDATE`,
+        [id]
+      );
+
+      const item = filas[0];
+
+      if (
+        !item ||
+        !item.tiene_inventario ||
+        Number(item.stock) < cantidad
+      ) {
+        throw Object.assign(
+          new Error('No hay stock suficiente para una variante del carrito.'),
+          { http: 409 }
+        );
+      }
+
+      const precio = Number(item.precio);
+
+      if (!Number.isFinite(precio) || precio < 0) {
+        throw Object.assign(
+          new Error('Precio de producto inválido.'),
+          { http: 409 }
+        );
+      }
+
+      items.push({
+        ...item,
+        cantidad,
+        precio,
+        subtotal: redondear(precio * cantidad)
+      });
+    }
+
+    const subtotal = redondear(
+      items.reduce((s, i) => s + i.subtotal, 0)
+    );
+
+    const [anteriores] = await conexion.query(
+      `SELECT COUNT(*) AS total
+       FROM pedidos_web
+       WHERE usuario_id = ?`,
+      [usuarioId]
+    );
+
+    const primeraCompra =
+      Number(anteriores[0].total) === 0;
+
+    const descuento = primeraCompra
+      ? redondear(subtotal * 0.10)
+      : 0;
+
+    const envio = b.entrega === 'domicilio'
+      ? COSTO_ENVIO
+      : 0;
+
+    const total = redondear(
+      subtotal - descuento + envio
+    );
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const clienteFormateado = capitalizarTexto(b.cliente);
+    const emailLimpio = b.email.trim().toLowerCase();
+    const direccionFormateada =
+      b.entrega === 'domicilio' ? capitalizarTexto(b.direccion) : null;
+    const notaLimpia = (b.nota || '').trim() || null;
+
+    const [result] = await conexion.query(
+      `INSERT INTO pedidos_web
+       (
+         token_acceso,
+         usuario_id,
+         cliente,
+         email,
+         telefono,
+         direccion,
+         nota,
+         pago,
+         entrega,
+         subtotal,
+         descuento,
+         costo_envio,
+         total
+       )
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        token,
+        usuarioId,
+        clienteFormateado,
+        emailLimpio,
+        b.telefono.trim(),
+        direccionFormateada,
+        notaLimpia,
+        b.pago,
+        b.entrega,
+        subtotal,
+        descuento,
+        envio,
+        total
+      ]
+    );
+
+    for (const item of items) {
+      await conexion.query(
+        `INSERT INTO pedido_web_items
+         (
+           pedido_id,
+           variante_id,
+           producto_nombre,
+           variante_nombre,
+           precio_unitario,
+           cantidad,
+           subtotal
+         )
+         VALUES (?,?,?,?,?,?,?)`,
+        [
+          result.insertId,
+          item.variante_id,
+          item.nombre,
+          item.nombre_variante,
+          item.precio,
+          item.cantidad,
+          item.subtotal
+        ]
+      );
+
+      const [actualizacion] = await conexion.query(
+        `UPDATE inventario
+         SET cantidad_disponible = cantidad_disponible - ?
+         WHERE variante_id = ?
+           AND cantidad_disponible - cantidad_reservada >= ?`,
+        [
+          item.cantidad,
+          item.variante_id,
+          item.cantidad
+        ]
+      );
+
+      if (actualizacion.affectedRows !== 1) {
+        throw Object.assign(
+          new Error('El stock cambió durante la compra. Reintentá.'),
+          { http: 409 }
+        );
+      }
+    }
+
+    await conexion.commit();
+    confirmada = true;
+
+    req.session.carrito = {};
+
+    try {
+      await guardarSesion(req);
+    } catch (error) {
+      console.error(
+        'Pedido guardado, pero no se pudo vaciar el carrito:',
+        error
+      );
+    }
+
+    enviarComprobantePedido({
+      numero: result.insertId,
+      token,
+      cliente: clienteFormateado,
+      email: emailLimpio,
+      pago: b.pago,
+      entrega: b.entrega,
+      direccion: direccionFormateada,
+      nota: notaLimpia,
+      subtotal,
+      descuento,
+      envio,
+      total,
+      items
+    }).catch((err) => {
+      console.error('No se pudo enviar el comprobante por email:', err);
+    });
+
+    res.status(201).json({
+      numero: result.insertId,
+      token,
+      subtotal,
+      descuento,
+      envio,
+      total
+    });
+
+  } catch (error) {
+    if (conexion && !confirmada) {
+      await conexion.rollback().catch(() => {});
+    }
+
+    console.error('Error checkout:', error);
+
+    if (!res.headersSent) {
+      res.status(error.http || 500).json({
+        error: error.http
+          ? error.message
+          : 'No se pudo registrar el pedido.'
+      });
+    }
+
+  } finally {
+    if (conexion) conexion.release();
+  }
+});
+
+// ---------- CONSULTAR PEDIDO ----------
+
+app.get('/api/pedidos/:numero', async (req, res) => {
+  const numero = Number(req.params.numero);
+  const token = req.query.token;
+
+  if (
+    !Number.isSafeInteger(numero) ||
+    numero < 1 ||
+    typeof token !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(token)
+  ) {
+    return res.status(400).json({
+      error: 'Datos del pedido inválidos.'
+    });
+  }
+
+  try {
+    const [filas] = await poolConexiones.query(
+      `SELECT
+         id AS numero,
+         cliente,
+         email,
+         telefono,
+         direccion,
+         nota,
+         pago,
+         entrega,
+         subtotal,
+         descuento,
+         costo_envio AS envio,
+         total,
+         estado
+       FROM pedidos_web
+       WHERE id = ? AND token_acceso = ?`,
+      [numero, token]
+    );
+
+    if (!filas.length) {
+      return res.status(404).json({
+        error: 'Pedido no encontrado.'
+      });
+    }
+
+    const [items] = await poolConexiones.query(
+      `SELECT
+         producto_nombre AS nombre,
+         variante_nombre AS variante,
+         cantidad,
+         precio_unitario AS precio,
+         subtotal
+       FROM pedido_web_items
+       WHERE pedido_id = ?
+       ORDER BY id`,
+      [numero]
+    );
+
+    res.json({
+      ...filas[0],
+      items
+    });
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({
+      error: 'No se pudo consultar el pedido.'
+    });
+  }
+});
+
+// ---------- INICIAR SERVIDOR ----------
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`Servidor corriendo en http://localhost:${PORT}`);
+});

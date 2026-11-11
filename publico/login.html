@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Iniciar sesión | Los Patos</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+<header class="header">
+    <div class="logo">
+        <a href="index.html">Los Patos</a>
+    </div>
+
+    <nav class="navbar">
+        <a href="index.html">Inicio</a>
+        <a href="catalogo.html">Productos</a>
+        <a href="index.html#categorias">Categorías</a>
+        <a href="login.html">iniciar sesión</a>
+        <a href="registro.html" class="btn-registro">registrate</a>
+    </nav>
+</header>
+
+<main class="login-container">
+
+    <h1>Iniciar sesión</h1>
+
+    <p class="descripcion">
+        Ingresá a tu cuenta para continuar con tu compra.
+    </p>
+
+    <form id="formulario-login" action="/login" method="POST">
+
+        <div class="form-group">
+            <label for="email">correo electrónico</label>
+            <input type="email" id="email" name="email" maxlength="150" autocomplete="email" required>
+        </div>
+
+        <div class="form-group">
+            <label for="password">contraseña</label>
+            <input type="password" id="password" name="password" maxlength="200" autocomplete="current-password" required>
+            <p class="error" id="error" role="alert"></p>
+        </div>
+
+        <button type="submit" class="boton">
+            Iniciar sesión
+        </button>
+
+    </form>
+
+    <div class="enlace">
+        ¿Todavía no tenés una cuenta?
+    </div>
+
+    <a href="registro.html" class="crear">
+        Crear cuenta
+    </a>
+
+    <footer>
+        © 2026 Los Patos. Todos los derechos reservados.
+    </footer>
+
+</main>
+
+<script>
+    const formulario = document.getElementById('formulario-login');
+    const mensajeError = document.getElementById('error');
+
+    formulario.addEventListener('submit', async (evento) => {
+        evento.preventDefault();
+        mensajeError.textContent = '';
+
+        try {
+            const respuesta = await fetch('/login', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: new URLSearchParams(new FormData(formulario)),
+            });
+
+            if (respuesta.redirected) {
+                window.location.href = respuesta.url;
+                return;
+            }
+
+            const datos = await respuesta.json();
+            mensajeError.textContent = datos.error || 'Correo o contraseña incorrectos.';
+        } catch {
+            mensajeError.textContent = 'Error al iniciar sesión. Por favor, intentá nuevamente.';
+        }
+    });
+</script>
+
+</body>
+</html>
+

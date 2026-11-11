@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mi carrito | Los Patos</title>
+  <link rel="stylesheet" href="carrito.css">
+</head>
+<body>
+<header class="header">
+  <a class="logo" href="index.html">Los Patos<span>.</span></a>
+  <nav aria-label="Navegación principal">
+    <a href="index.html">Inicio</a>
+    <a href="catalogo.html">Productos</a>
+    <a href="index.html#categorias">Categorías</a>
+    <a href="index.html#contacto">Contacto</a>
+  </nav>
+  <div class="header-actions">
+    <a href="login.html" id="enlace-login" hidden>Iniciar sesión</a>
+    <a href="registro.html" id="enlace-registro" hidden>Registrarse</a>
+    <form id="formulario-salir" action="/logout" method="POST" hidden><button type="submit">Cerrar sesión</button></form>
+    <a href="carrito.html" aria-label="Ver carrito">🛒 <span class="cart-count" id="cart-count">0</span></a>
+  </div>
+</header>
+<main class="carrito-layout">
+  <div class="intro"><span class="eyebrow">TU SELECCIÓN</span><h1>Mi carrito</h1><p>Revisá los productos que elegiste antes de continuar.</p></div>
+  <p id="mensaje" role="status" aria-live="polite"></p>
+  <div id="carrito-contenido" class="contenido" hidden>
+    <section aria-label="Productos seleccionados" class="productos"><div class="section-title"><h2>Productos <span id="cantidad-tipos"></span></h2><a href="catalogo.html">Seguir comprando</a></div><div id="lista-carrito"></div></section>
+    <aside class="resumen" aria-label="Resumen de compra"><h2>Resumen de compra</h2><div class="linea"><span>Productos (<span id="unidades">0</span>)</span><strong id="subtotal">$ 0</strong></div><div class="linea"><span>Envío</span><span>A calcular</span></div><div class="total"><span>Total de productos</span><strong id="total">$ 0</strong></div><p class="nota">El costo de envío se calcula al finalizar la compra.</p><button type="button" id="finalizar" class="primario">Finalizar compra</button><a class="secundario" href="catalogo.html">Seguir comprando</a></aside>
+  </div>
+  <div id="carrito-vacio" class="vacio" hidden><div class="vacio-icono">🛍️</div><h2>Tu carrito está vacío</h2><p>Explorá las categorías y elegí lo que más te guste.</p><a class="primario" href="catalogo.html">Ver todos los productos</a></div>
+</main>
+<footer>© 2026 Los Patos. Todos los derechos reservados.</footer>
+<script src="sesion.js"></script>
+<script src="carrito.js"></script>
+</body>
+</html>
+

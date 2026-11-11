@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crear cuenta | Los Patos</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+<header class="header">
+    <div class="logo">
+        <a href="index.html">Los Patos</a>
+    </div>
+
+    <nav class="navbar">
+        <a href="index.html">Inicio</a>
+        <a href="catalogo.html">Productos</a>
+        <a href="index.html#categorias">Categorías</a>
+        <a href="login.html">iniciar sesión</a>
+        <a href="registro.html" class="btn-registro">registrate</a>
+    </nav>
+</header>
+
+<main>
+
+    <h1>Creá tu cuenta</h1>
+
+    <p class="descripcion">
+        Registrate para realizar tus compras, hacer el seguimiento de tus
+        pedidos y disfrutar de una experiencia más rápida y segura.
+    </p>
+
+    <form action="/registro" method="POST">
+
+        <h2>información de la cuenta</h2>
+
+        <div class="form-group">
+            <label for="nombre">nombre *</label>
+            <input type="text" id="nombre" name="nombre" required minlength="2" maxlength="100" pattern="^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,100}$" title="Ingresá un nombre real (solo letras, sin repetir la misma letra 3 veces seguidas)">
+        </div>
+
+        <div class="form-group">
+            <label for="apellido">apellido *</label>
+            <input type="text" id="apellido" name="apellido" required minlength="2" maxlength="100" pattern="^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,100}$" title="Ingresá un apellido real (solo letras, sin repetir la misma letra 3 veces seguidas)">
+        </div>
+
+        <div class="form-group">
+            <label for="email">correo electrónico *</label>
+            <input type="email" id="email" name="email" required maxlength="150" pattern="^(?=[^@]*[A-Za-z])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$" title="Ingresá un correo válido que incluya letras antes del @ (ej: nombre@gmail.com)">
+        </div>
+
+        <div class="form-group">
+            <label for="password">contraseña *</label>
+            <input type="password" id="password" name="password" minlength="8" maxlength="200" required title="Mínimo 8 caracteres">
+        </div>
+
+        <div class="form-group">
+            <label for="confirmar_password">confirmar contraseña *</label>
+            <input type="password" id="confirmar_password" name="confirmar_password" minlength="8" maxlength="200" required title="Mínimo 8 caracteres">
+        </div>
+
+        <div class="form-group">
+            <label for="telefono">teléfono (solo números) *</label>
+            <input type="tel" id="telefono" name="telefono" required pattern="^\+?[0-9]{8,15}$" placeholder="Ej: 1122334455" title="Ingresá solo números sin espacios ni letras (entre 8 y 15 dígitos)">
+        </div>
+
+        <h2>información de entrega</h2>
+
+        <div class="form-group">
+            <label for="nombre_referencia">nombre de referencia (ej: Casa, Trabajo)</label>
+            <input type="text" id="nombre_referencia" name="nombre_referencia" maxlength="100" pattern="^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)[A-Za-zÁÉÍÓÚáéíóúÑñ0-9\s]{2,100}$" title="Ingresá una referencia válida (ej: Casa, Trabajo)">
+        </div>
+
+        <div class="form-group">
+            <label for="calle">calle *</label>
+            <input type="text" id="calle" name="calle" required minlength="3" maxlength="150" pattern="^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)(?=.*[A-Za-zÁÉÍÓÚáéíóúÑñ])[A-Za-zÁÉÍÓÚáéíóúÑñ0-9\s\.]{3,150}$" title="Ingresá un nombre de calle real (sin letras repetidas sin sentido)">
+        </div>
+
+        <div class="form-group">
+            <label for="numero">número / altura *</label>
+            <input type="text" id="numero" name="numero" required maxlength="20" pattern="^([0-9]{1,6}|[sS]\/[nN])$" placeholder="Ej: 1234 o S/N" title="Ingresá solo números o S/N">
+        </div>
+
+        <div class="form-group">
+            <label for="piso_departamento">piso / departamento (opcional)</label>
+            <input type="text" id="piso_departamento" name="piso_departamento" maxlength="50" pattern="^(?!.*([A-Za-z])\1\1)[A-Za-z0-9\s\-]{1,50}$" title="Ej: 7G, PB, 2do B">
+        </div>
+
+        <div class="form-group">
+            <label for="ciudad">ciudad / localidad *</label>
+            <input type="text" id="ciudad" name="ciudad" required minlength="3" maxlength="100" pattern="^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)[A-Za-zÁÉÍÓÚáéíóúÑñ\s\.]{3,100}$" title="Ingresá una ciudad o localidad real (ej: CABA, Avellaneda, Palermo)">
+        </div>
+
+        <div class="form-group">
+            <label for="provincia">provincia *</label>
+            <select id="provincia" name="provincia" required>
+                <option value="" disabled selected>Seleccioná una provincia</option>
+                <option value="Ciudad Autónoma de Buenos Aires">Ciudad Autónoma de Buenos Aires</option>
+                <option value="Buenos Aires">Buenos Aires</option>
+                <option value="Catamarca">Catamarca</option>
+                <option value="Chaco">Chaco</option>
+                <option value="Chubut">Chubut</option>
+                <option value="Córdoba">Córdoba</option>
+                <option value="Corrientes">Corrientes</option>
+                <option value="Entre Ríos">Entre Ríos</option>
+                <option value="Formosa">Formosa</option>
+                <option value="Jujuy">Jujuy</option>
+                <option value="La Pampa">La Pampa</option>
+                <option value="La Rioja">La Rioja</option>
+                <option value="Mendoza">Mendoza</option>
+                <option value="Misiones">Misiones</option>
+                <option value="Neuquén">Neuquén</option>
+                <option value="Río Negro">Río Negro</option>
+                <option value="Salta">Salta</option>
+                <option value="San Juan">San Juan</option>
+                <option value="San Luis">San Luis</option>
+                <option value="Santa Cruz">Santa Cruz</option>
+                <option value="Santa Fe">Santa Fe</option>
+                <option value="Santiago del Estero">Santiago del Estero</option>
+                <option value="Tierra del Fuego">Tierra del Fuego</option>
+                <option value="Tucumán">Tucumán</option>
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="codigo_postal">código postal *</label>
+            <input type="text" id="codigo_postal" name="codigo_postal" required maxlength="20" pattern="^([0-9]{4}|[A-Za-z][0-9]{4}[A-Za-z]{0,3})$" placeholder="Ej: 1437 o C1085" title="Ingresá un código postal válido de 4 números o CPA (ej: 1437 o C1085)">
+        </div>
+
+        <div class="checkbox">
+            <input type="checkbox" id="es_predeterminada" name="es_predeterminada" value="1" checked>
+            <label for="es_predeterminada">Usar esta dirección como predeterminada</label>
+        </div>
+
+        <div class="checkbox">
+            <input type="checkbox" id="terminos" name="terminos" required>
+            <label for="terminos">Acepto los Términos y Condiciones.</label>
+        </div>
+
+        <div class="checkbox">
+            <input type="checkbox" id="privacidad" name="privacidad" required>
+            <label for="privacidad">Acepto la Política de Privacidad.</label>
+        </div>
+
+        <button type="submit" class="boton">
+            Crear cuenta y continuar
+        </button>
+
+    </form>
+
+    <footer>
+        © 2026 Los Patos. Todos los derechos reservados.
+    </footer>
+
+</main>
+
+</body>
+</html>

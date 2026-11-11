@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Catálogo | Los Patos</title>
+  <link rel="stylesheet" href="catalogo.css">
+  <script src="catalogo.js" defer></script>
+  <script src="sesion.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+      <a class="logo" href="index.html">Los Patos<span class="logo-dot">.</span></a>
+      <nav class="navbar" aria-label="Navegación principal">
+        <a href="index.html">Inicio</a>
+        <a href="catalogo.html" class="active" aria-current="page">Productos</a>
+        <a href="index.html#categorias">Categorías</a>
+      </nav>
+      <div class="header-actions">
+        <a href="login.html" id="enlace-login" class="header-link">Mi cuenta</a>
+        <a href="registro.html" id="enlace-registro" class="header-link" hidden>Registrate</a>
+        <form id="formulario-salir" action="/logout" method="POST" hidden>
+          <button class="header-link logout" type="submit">Cerrar sesión</button>
+        </form>
+        <a href="carrito.html" class="cart-link" aria-label="Ver carrito">
+          🛒 <span class="cart-label">Carrito</span><span class="cart-count">0</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-wrap">
+    <section class="catalog-hero" aria-label="Bienvenido al catálogo">
+      <div class="hero-copy">
+        <span class="eyebrow">LOS PATOS · TIENDA ONLINE</span>
+        <h2>Descubrí algo <em>para vos.</em></h2>
+        <p>Encontrá tus favoritos en nuestra colección.</p>
+      </div>
+    </section>
+
+    <section class="catalog-header" aria-labelledby="catalog-title">
+      <div>
+        <span class="section-kicker">NUESTRA COLECCIÓN</span>
+        <h1 id="catalog-title">Todos los productos</h1>
+        <p id="catalog-description" class="muted">Explorá nuestro catálogo.</p>
+      </div>
+      <div class="sort-container">
+        <label for="orden">Ordenar por</label>
+        <select id="orden">
+          <option value="recomendados">Recomendados</option>
+          <option value="menor">Precio: menor a mayor</option>
+          <option value="mayor">Precio: mayor a menor</option>
+          <option value="nombre">Nombre: A a Z</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="catalog-container" aria-label="Explorar productos">
+      <aside class="filters" aria-label="Filtros del catálogo">
+        <h2>Explorar por</h2>
+        <div class="filter-group">
+          <h3>Categorías</h3>
+          <nav id="category-links" class="category-links" aria-label="Categorías">
+            <a href="catalogo.html" class="filter-link active">Todos los productos</a>
+          </nav>
+        </div>
+        <div class="filter-group search-group">
+          <label for="buscar" class="filter-heading">Buscar productos</label>
+          <input id="buscar" type="search" placeholder="Nombre o descripción..." autocomplete="off">
+        </div>
+        <p class="aside-note">Elegí una categoría para ver los productos disponibles.</p>
+      </aside>
+
+      <div class="products-area">
+        <div class="results-meta"><p id="contador-productos" aria-live="polite">Cargando productos…</p></div>
+        <p id="mensaje-catalogo" class="catalog-message" role="status" hidden></p>
+        <div class="products-grid" id="products-grid" aria-live="polite"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <div class="footer-logo">Los Patos<span>.</span></div>
+      <p>© 2026 Los Patos. Todos los derechos reservados.</p>
+    </div>
+  </footer>
+</body>
+</html>
+

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Producto | Los Patos</title>
+  <link rel="stylesheet" href="producto.css">
+</head>
+<body>
+  <header class="header">
+    <a class="logo" href="index.html"><span class="logo-mark">◈</span> Los Patos<span class="logo-dot">.</span></a>
+    <nav class="navbar" aria-label="Navegación principal">
+      <a href="index.html">Inicio</a>
+      <a href="catalogo.html">Productos</a>
+      <a href="index.html#categorias">Categorías</a>
+      <a href="index.html#contacto">Contacto</a>
+    </nav>
+    <div class="header-actions">
+      <a href="login.html" id="enlace-login" class="session-link" hidden>Iniciar sesión</a>
+      <a href="registro.html" id="enlace-registro" class="register-link" hidden>Registrate</a>
+      <form id="formulario-salir" action="/logout" method="POST" hidden><button type="submit" class="session-link exit-button">Cerrar sesión</button></form>
+      <a href="carrito.html" class="cart-link" aria-label="Ver carrito">🛒 <span class="cart-count" id="cart-count">0</span></a>
+    </div>
+  </header>
+
+  <main class="page-wrap">
+    <div class="breadcrumb"><a href="catalogo.html">Todos los productos</a><span>›</span><span id="miga-producto">Detalle del producto</span></div>
+    <p id="mensaje" role="status" aria-live="polite"></p>
+    <article id="producto" class="product-layout" hidden>
+      <section class="gallery" aria-label="Imágenes del producto">
+        <div class="thumbnails" id="miniaturas"></div>
+        <div class="product-visual" id="imagen-principal">
+          <img id="foto-producto" alt="" hidden>
+          <div id="imagen-placeholder" class="placeholder"><span class="placeholder-symbol">◈</span><span>Imagen del producto próximamente</span></div>
+        </div>
+      </section>
+
+      <section class="product-info">
+        <p class="eyebrow">LOS PATOS · NUESTRA COLECCIÓN</p>
+        <h1 id="nombre"></h1>
+        <p id="precio" class="price"></p>
+        <p class="short-description" id="descripcion"></p>
+        <form id="formulario-agregar">
+          <div class="form-group">
+            <label for="variante">Elegí tu variante</label>
+            <select id="variante" name="variante_id" required></select>
+          </div>
+          <div class="form-group quantity-group">
+            <label for="cantidad">Cantidad</label>
+            <div class="quantity-control">
+              <button type="button" id="menos" aria-label="Restar cantidad">−</button>
+              <input type="number" id="cantidad" name="cantidad" min="1" max="99" value="1" required>
+              <button type="button" id="mas" aria-label="Sumar cantidad">+</button>
+            </div>
+            <small id="disponibilidad"></small>
+          </div>
+          <div id="acciones-compra">
+            <button type="submit" id="boton-agregar" class="btn-primary">Agregar al carrito</button>
+            <a href="carrito.html" class="btn-secondary">Ver mi carrito</a>
+          </div>
+          <div id="sin-stock" class="out-of-stock" role="status" hidden>Este producto ya no tiene stock.</div>
+        </form>
+        <p class="purchase-note">Comprá de manera segura. Seleccioná una variante disponible antes de agregar el producto a tu carrito.</p>
+        <div class="details-accordions">
+          <details open><summary>Información del producto</summary><p id="descripcion-detalle"></p></details>
+          <details><summary>Política de devoluciones y reembolsos</summary><p>Consultanos por los plazos y condiciones de devolución antes de realizar tu compra.</p></details>
+          <details><summary>Información de envío</summary><p>Las opciones y costos de envío se informan al confirmar tu pedido.</p></details>
+        </div>
+      </section>
+    </article>
+  </main>
+
+  <footer class="footer"><div>© 2026 Los Patos. Todos los derechos reservados.</div><a href="catalogo.html">Volver a productos →</a></footer>
+  <script src="sesion.js"></script>
+  <script src="producto.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Recuperar contraseña</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+<header>
+    <div class="logo">Tienda</div>
+
+    <nav>
+        <a href="login.html">iniciar sesión</a>
+        <a href="registro.html" class="btn-registro">registrate</a>
+    </nav>
+</header>
+
+<main class="login-container">
+
+    <h1>Recuperar contraseña</h1>
+
+    <p class="descripcion">
+        Ingresá tu correo y te enviaremos un enlace para crear una contraseña nueva.
+    </p>
+
+    <form action="/olvide-clave" method="POST">
+
+        <div class="form-group">
+            <label for="email">correo electrónico</label>
+            <input type="email" id="email" name="email" required>
+        </div>
+
+        <button type="submit" class="boton">
+            Enviar enlace
+        </button>
+
+    </form>
+
+    <div class="enlace">
+        <a href="login.html">Volver a iniciar sesión</a>
+    </div>
+
+    <footer>
+        ventas@tiendaprofesional.com
+    </footer>
+
+</main>
+
+</body>
+</html>
