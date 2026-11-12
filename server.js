@@ -99,10 +99,14 @@ app.get(['/admin', '/admin.html'], (req, res) => {
     async function cargarProductos() {
       const select = document.getElementById('productoId');
       try {
-        const res = await fetch('/api/productos');
+        const res = await fetch('/api/admin/productos');
         const datos = await res.json();
         if (!res.ok || !Array.isArray(datos)) {
           throw new Error(datos.error || 'Respuesta inválida');
+        }
+        if (datos.length === 0) {
+          select.innerHTML = '<option value="">No hay productos cargados en la tabla</option>';
+          return;
         }
         select.innerHTML = '<option value="">-- Seleccioná un producto --</option>';
         datos.forEach(p => {
@@ -152,6 +156,20 @@ app.get(['/admin', '/admin.html'], (req, res) => {
 </html>`);
 });
 
+app.get('/api/admin/productos', async (req, res) => {
+  try {
+    const [productos] = await poolConexiones.query(
+      `SELECT id, nombre, precio_base FROM productos ORDER BY id ASC`
+    );
+    res.json(productos);
+  } catch (error) {
+    console.error('Error SQL en admin productos:', error);
+    res.status(500).json({
+      error: `${error.code || 'ERROR_BD'}: ${error.sqlMessage || error.message}`
+    });
+  }
+});
+
 app.post('/api/admin/actualizar-precio', async (req, res) => {
   const { password, productoId, precio } = req.body;
 
@@ -179,7 +197,9 @@ app.post('/api/admin/actualizar-precio', async (req, res) => {
     res.json({ mensaje: `¡Producto #${idProd} actualizado correctamente a $${nuevoPrecio}!` });
   } catch (error) {
     console.error('Error en panel admin:', error);
-    res.status(500).json({ error: 'Error al actualizar la base de datos.' });
+    res.status(500).json({
+      error: `Error BD (${error.code || 'SQL'}): ${error.sqlMessage || error.message}`
+    });
   }
 });
 
