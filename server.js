@@ -92,7 +92,7 @@ app.get(['/admin', '/admin.html'], (req, res) => {
     <!-- Clave única arriba para no escribirla dos veces -->
     <div class="card" style="margin-bottom: 24px;">
       <label for="adminPassword">🔑 Contraseña de Administrador (requerida para cualquier cambio):</label>
-      <input type="password" id="adminPassword" required placeholder="Ingresá la clave de admin (ej: patosadmin2026)">
+      <input type="password" id="adminPassword" required placeholder="Ingresá la clave de admin">
     </div>
 
     <div class="grid">
