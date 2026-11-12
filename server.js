@@ -45,6 +45,144 @@ app.use(session({
   }
 }));
 
+// ---------- PANEL DE ADMINISTRACIÓN INTEGRADO ----------
+
+app.get(['/admin', '/admin.html'], (req, res) => {
+  res.send(`<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Panel de Administración | Los Patos</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f4f7f5; color: #222; margin: 0; padding: 20px; }
+    .container { max-width: 600px; margin: 30px auto; background: #fff; padding: 24px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+    h1 { color: #1f3b2c; margin-top: 0; font-size: 24px; }
+    .form-group { margin-bottom: 15px; }
+    label { display: block; margin-bottom: 5px; font-weight: bold; }
+    input, select { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 15px; }
+    button { width: 100%; background: #1f3b2c; color: #fff; border: none; padding: 12px 20px; font-weight: bold; border-radius: 6px; cursor: pointer; font-size: 16px; margin-top: 10px; }
+    button:hover { background: #2b523e; }
+    .mensaje { margin-top: 15px; padding: 12px; border-radius: 6px; display: none; font-weight: bold; }
+    .exito { background: #e2f0d9; color: #385723; }
+    .error { background: #fce4d6; color: #c65911; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Panel de Administración - Los Patos</h1>
+    <p>Seleccioná un producto para actualizar su precio base en tiempo real.</p>
+    
+    <form id="formAdmin">
+      <div class="form-group">
+        <label for="adminPassword">Contraseña de Administrador:</label>
+        <input type="password" id="adminPassword" required placeholder="Ingresá la clave de admin">
+      </div>
+      <div class="form-group">
+        <label for="productoId">Producto:</label>
+        <select id="productoId" required>
+          <option value="">Cargando productos...</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="nuevoPrecio">Nuevo Precio Base (ARS):</label>
+        <input type="number" step="0.01" id="nuevoPrecio" required placeholder="Ej: 2500">
+      </div>
+      <button type="submit">Actualizar Precio</button>
+    </form>
+
+    <div id="mensajeAlerta" class="mensaje"></div>
+    <p style="margin-top: 24px;"><a href="/index.html" style="color: #1f3b2c; font-weight: bold;">← Volver a la tienda</a></p>
+  </div>
+
+  <script>
+    async function cargarProductos() {
+      const select = document.getElementById('productoId');
+      try {
+        const res = await fetch('/api/productos');
+        const datos = await res.json();
+        if (!res.ok || !Array.isArray(datos)) {
+          throw new Error(datos.error || 'Respuesta inválida');
+        }
+        select.innerHTML = '<option value="">-- Seleccioná un producto --</option>';
+        datos.forEach(p => {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          opt.textContent = '#' + p.id + ' - ' + p.nombre + ' ($' + p.precio_base + ')';
+          select.appendChild(opt);
+        });
+      } catch (e) {
+        select.innerHTML = '<option value="1">#1 - Producto (Conexión BD pendiente: ' + e.message + ')</option>';
+      }
+    }
+    cargarProductos();
+
+    document.getElementById('formAdmin').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const password = document.getElementById('adminPassword').value;
+      const productoId = document.getElementById('productoId').value;
+      const precio = document.getElementById('nuevoPrecio').value;
+      const alerta = document.getElementById('mensajeAlerta');
+
+      try {
+        const respuesta = await fetch('/api/admin/actualizar-precio', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password, productoId, precio })
+        });
+        const resultado = await respuesta.json();
+
+        alerta.style.display = 'block';
+        if (respuesta.ok) {
+          alerta.className = 'mensaje exito';
+          alerta.textContent = resultado.mensaje;
+          cargarProductos();
+        } else {
+          alerta.className = 'mensaje error';
+          alerta.textContent = resultado.error || 'Error al actualizar';
+        }
+      } catch (err) {
+        alerta.style.display = 'block';
+        alerta.className = 'mensaje error';
+        alerta.textContent = 'Error de conexión con el servidor.';
+      }
+    });
+  </script>
+</body>
+</html>`);
+});
+
+app.post('/api/admin/actualizar-precio', async (req, res) => {
+  const { password, productoId, precio } = req.body;
+
+  if (password !== 'patosadmin2026') {
+    return res.status(401).json({ error: 'Contraseña de administración incorrecta.' });
+  }
+
+  const idProd = Number(productoId);
+  const nuevoPrecio = Number(precio);
+
+  if (!Number.isSafeInteger(idProd) || idProd <= 0 || !Number.isFinite(nuevoPrecio) || nuevoPrecio < 0) {
+    return res.status(400).json({ error: 'Datos de producto o precio inválidos.' });
+  }
+
+  try {
+    const [resultado] = await poolConexiones.query(
+      `UPDATE productos SET precio_base = ?, actualizado_en = NOW() WHERE id = ?`,
+      [nuevoPrecio, idProd]
+    );
+
+    if (resultado.affectedRows === 0) {
+      return res.status(404).json({ error: 'No se encontró un producto con ese ID.' });
+    }
+
+    res.json({ mensaje: `¡Producto #${idProd} actualizado correctamente a $${nuevoPrecio}!` });
+  } catch (error) {
+    console.error('Error en panel admin:', error);
+    res.status(500).json({ error: 'Error al actualizar la base de datos.' });
+  }
+});
+
 // Soporta tanto 'Publico' como 'publico' en servidores Linux
 app.use(express.static(path.join(__dirname, 'Publico')));
 app.use(express.static(path.join(__dirname, 'publico')));
@@ -1455,3 +1593,4 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Servidor corriendo en http://localhost:${PORT}`);
 });
+
