@@ -47,7 +47,23 @@ app.use(session({
   }
 }));
 
-// ---------- PANEL DE ADMINISTRACIÓN INTEGRADO (EDITAR + CREAR PRODUCTOS) ----------
+// Normalizador de rutas de imagen para el modo cliente
+function normalizarRutaImagen(id, img) {
+  if (!img) return 'img/Logo.png';
+  const limpio = String(img).trim();
+  if (limpio.startsWith('data:image')) {
+    return `img/db-${id}.jpg`;
+  }
+  if (limpio.startsWith('http://') || limpio.startsWith('https://')) {
+    return limpio;
+  }
+  const sinPublico = limpio.replace(/^\/?(publico|Publico)\//, '').replace(/^\/+/, '');
+  return sinPublico.startsWith('img/') || sinPublico.startsWith('Img/')
+    ? `img/${sinPublico.slice(4)}`
+    : `img/${sinPublico}`;
+}
+
+// ---------- PANEL DE ADMINISTRACIÓN INTEGRADO (EDITAR + ELIMINAR + CREAR PRODUCTOS) ----------
 
 app.get(['/admin', '/admin.html'], (req, res) => {
   res.send(`<!DOCTYPE html>
@@ -75,6 +91,8 @@ app.get(['/admin', '/admin.html'], (req, res) => {
     button:hover { background: #2b523e; }
     .btn-secundario { background: #20834c; }
     .btn-secundario:hover { background: #196b3d; }
+    .btn-peligro { background: #b42318; margin-top: 10px; }
+    .btn-peligro:hover { background: #8f1c13; }
     .mensaje { margin-top: 15px; padding: 12px; border-radius: 6px; display: none; font-weight: bold; font-size: 14px; }
     .exito { background: #e2f0d9; color: #274e13; border: 1px solid #b6d7a8; }
     .error { background: #fce4d6; color: #a61c00; border: 1px solid #f4cccc; }
@@ -89,17 +107,16 @@ app.get(['/admin', '/admin.html'], (req, res) => {
       <a href="/catalogo.html" class="back-link">← Ir al Catálogo</a>
     </div>
 
-    <!-- Clave única arriba para no escribirla dos veces -->
     <div class="card" style="margin-bottom: 24px;">
-      <label for="adminPassword">Contraseña de Administrador (requerida para cualquier cambio):</label>
-      <input type="password" id="adminPassword" required placeholder="Ingresá la clave de admin">
+      <label for="adminPassword">🔑 Contraseña de Administrador (requerida para cualquier cambio):</label>
+      <input type="password" id="adminPassword" required placeholder="Ingresá la clave de admin (ej: patosadmin2026)">
     </div>
 
     <div class="grid">
-      <!-- COLUMNA 1: ACTUALIZAR PRECIO / STOCK DE PRODUCTO EXISTENTE -->
+      <!-- COLUMNA 1: MODIFICAR O ELIMINAR PRODUCTO EXISTENTE -->
       <div class="card">
-        <h2Modificar Producto Existente</h2>
-        <p style="font-size: 14px; color: #555;">Actualizá el precio base o sumá/cambiá el stock en tiempo real.</p>
+        <h2>✏️ Modificar / Eliminar Producto</h2>
+        <p style="font-size: 14px; color: #555;">Actualizá el precio, el stock, la foto o eliminá un producto existente.</p>
         
         <form id="formEditar">
           <div class="form-group">
@@ -118,14 +135,22 @@ app.get(['/admin', '/admin.html'], (req, res) => {
               <input type="number" id="nuevoStock" placeholder="Dejar vacío para no tocar">
             </div>
           </div>
+          <div class="form-group">
+            <label for="archivoImgEditar">Cambiar Foto (Opcional):</label>
+            <input type="file" id="archivoImgEditar" accept="image/*">
+            <div class="preview-box" id="previewBoxEditar">
+              <img id="previewImgEditar" src="" alt="Vista previa">
+            </div>
+          </div>
           <button type="submit">Actualizar Producto</button>
+          <button type="button" id="btnEliminar" class="btn-peligro">🗑️ Eliminar Producto Seleccionado</button>
         </form>
         <div id="alertaEditar" class="mensaje"></div>
       </div>
 
       <!-- COLUMNA 2: AGREGAR NUEVO PRODUCTO COMPLETO -->
       <div class="card">
-        <h2>Agregar Nuevo Producto</h2>
+        <h2>➕ Agregar Nuevo Producto</h2>
         <p style="font-size: 14px; color: #555;">Se publicará en el catálogo con su categoría, variante e inventario listos para comprar.</p>
 
         <form id="formCrear">
@@ -182,15 +207,10 @@ app.get(['/admin', '/admin.html'], (req, res) => {
 
   <script>
     let imagenBase64Cargada = '';
+    let imagenBase64Editar = '';
 
-    // Previsualizar y comprimir imagen subida desde PC/celular para que sea liviana
-    document.getElementById('archivoImg').addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (!file) {
-        imagenBase64Cargada = '';
-        document.getElementById('previewBox').style.display = 'none';
-        return;
-      }
+    function procesarArchivoImagen(file, callback) {
+      if (!file) return callback('');
       const reader = new FileReader();
       reader.onload = (ev) => {
         const img = new Image();
@@ -207,20 +227,43 @@ app.get(['/admin', '/admin.html'], (req, res) => {
           canvas.height = h;
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, w, h);
-          imagenBase64Cargada = canvas.toDataURL('image/jpeg', 0.82);
-          document.getElementById('previewImg').src = imagenBase64Cargada;
-          document.getElementById('previewBox').style.display = 'block';
+          callback(canvas.toDataURL('image/jpeg', 0.82));
         };
         img.src = ev.target.result;
       };
       reader.readAsDataURL(file);
+    }
+
+    document.getElementById('archivoImg').addEventListener('change', (e) => {
+      procesarArchivoImagen(e.target.files[0], (base64) => {
+        imagenBase64Cargada = base64;
+        const box = document.getElementById('previewBox');
+        if (base64) {
+          document.getElementById('previewImg').src = base64;
+          box.style.display = 'block';
+        } else {
+          box.style.display = 'none';
+        }
+      });
+    });
+
+    document.getElementById('archivoImgEditar').addEventListener('change', (e) => {
+      procesarArchivoImagen(e.target.files[0], (base64) => {
+        imagenBase64Editar = base64;
+        const box = document.getElementById('previewBoxEditar');
+        if (base64) {
+          document.getElementById('previewImgEditar').src = base64;
+          box.style.display = 'block';
+        } else {
+          box.style.display = 'none';
+        }
+      });
     });
 
     async function cargarDatosIniciales() {
       const selectProd = document.getElementById('productoId');
       const selectCat = document.getElementById('catNuevo');
 
-      // 1. Cargar productos
       try {
         const res = await fetch('/api/admin/productos');
         const datos = await res.json();
@@ -237,7 +280,6 @@ app.get(['/admin', '/admin.html'], (req, res) => {
         selectProd.innerHTML = '<option value="">Error BD: ' + e.message + '</option>';
       }
 
-      // 2. Cargar categorías
       try {
         const resCat = await fetch('/api/categorias');
         const cats = await resCat.json();
@@ -286,7 +328,13 @@ app.get(['/admin', '/admin.html'], (req, res) => {
         const respuesta = await fetch('/api/admin/actualizar-precio', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password, productoId, precio, stock })
+          body: JSON.stringify({
+            password,
+            productoId,
+            precio,
+            stock,
+            imagen: imagenBase64Editar || undefined
+          })
         });
         const resultado = await respuesta.json();
         alerta.style.display = 'block';
@@ -294,10 +342,59 @@ app.get(['/admin', '/admin.html'], (req, res) => {
           alerta.className = 'mensaje exito';
           alerta.textContent = resultado.mensaje;
           document.getElementById('nuevoStock').value = '';
+          document.getElementById('archivoImgEditar').value = '';
+          document.getElementById('previewBoxEditar').style.display = 'none';
+          imagenBase64Editar = '';
           cargarDatosIniciales();
         } else {
           alerta.className = 'mensaje error';
           alerta.textContent = resultado.error || 'Error al actualizar';
+        }
+      } catch (err) {
+        alerta.style.display = 'block';
+        alerta.className = 'mensaje error';
+        alerta.textContent = 'Error de conexión con el servidor.';
+      }
+    });
+
+    // Evento: Eliminar Producto
+    document.getElementById('btnEliminar').addEventListener('click', async () => {
+      const password = document.getElementById('adminPassword').value;
+      const productoId = document.getElementById('productoId').value;
+      const alerta = document.getElementById('alertaEditar');
+
+      if (!password) {
+        alerta.style.display = 'block';
+        alerta.className = 'mensaje error';
+        alerta.textContent = 'Ingresá la contraseña de administrador arriba de todo.';
+        return;
+      }
+      if (!productoId) {
+        alerta.style.display = 'block';
+        alerta.className = 'mensaje error';
+        alerta.textContent = 'Seleccioná primero qué producto querés eliminar.';
+        return;
+      }
+      if (!confirm('¿Estás seguro de que querés eliminar el producto #' + productoId + ' del catálogo?')) {
+        return;
+      }
+
+      try {
+        const respuesta = await fetch('/api/admin/eliminar-producto', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password, productoId })
+        });
+        const resultado = await respuesta.json();
+        alerta.style.display = 'block';
+        if (respuesta.ok) {
+          alerta.className = 'mensaje exito';
+          alerta.textContent = resultado.mensaje;
+          document.getElementById('nuevoPrecio').value = '';
+          cargarDatosIniciales();
+        } else {
+          alerta.className = 'mensaje error';
+          alerta.textContent = resultado.error || 'No se pudo eliminar.';
         }
       } catch (err) {
         alerta.style.display = 'block';
@@ -369,7 +466,7 @@ app.get(['/admin', '/admin.html'], (req, res) => {
 </html>`);
 });
 
-// Ruta para listar productos con su stock total en el Admin
+// Ruta para listar productos activos con su stock total en el Admin
 app.get('/api/admin/productos', async (req, res) => {
   try {
     const [productos] = await poolConexiones.query(
@@ -381,6 +478,7 @@ app.get('/api/admin/productos', async (req, res) => {
        FROM productos p
        LEFT JOIN variantes_producto v ON v.producto_id = p.id
        LEFT JOIN inventario i ON i.variante_id = v.id
+       WHERE p.activo = 1
        GROUP BY p.id, p.nombre, p.precio_base
        ORDER BY p.id ASC`
     );
@@ -393,9 +491,9 @@ app.get('/api/admin/productos', async (req, res) => {
   }
 });
 
-// Ruta para actualizar precio (y opcionalmente stock)
+// Ruta para actualizar precio (y opcionalmente stock e imagen)
 app.post('/api/admin/actualizar-precio', async (req, res) => {
-  const { password, productoId, precio, stock } = req.body;
+  const { password, productoId, precio, stock, imagen } = req.body;
 
   if (password !== 'patosadmin2026') {
     return res.status(401).json({ error: 'Contraseña de administración incorrecta.' });
@@ -409,16 +507,25 @@ app.post('/api/admin/actualizar-precio', async (req, res) => {
   }
 
   try {
-    const [resultado] = await poolConexiones.query(
-      `UPDATE productos SET precio_base = ?, actualizado_en = NOW() WHERE id = ?`,
-      [nuevoPrecio, idProd]
-    );
+    await poolConexiones.query(`ALTER TABLE productos MODIFY COLUMN imagen LONGTEXT`).catch(() => {});
+
+    let resultado;
+    if (typeof imagen === 'string' && imagen.trim()) {
+      [resultado] = await poolConexiones.query(
+        `UPDATE productos SET precio_base = ?, imagen = ?, actualizado_en = NOW() WHERE id = ?`,
+        [nuevoPrecio, imagen.trim(), idProd]
+      );
+    } else {
+      [resultado] = await poolConexiones.query(
+        `UPDATE productos SET precio_base = ?, actualizado_en = NOW() WHERE id = ?`,
+        [nuevoPrecio, idProd]
+      );
+    }
 
     if (resultado.affectedRows === 0) {
       return res.status(404).json({ error: 'No se encontró un producto con ese ID.' });
     }
 
-    // Si también completó el campo de stock, actualizamos el inventario de sus variantes
     if (stock !== undefined && stock !== null && String(stock).trim() !== '') {
       const nuevoStock = Math.max(0, parseInt(stock, 10));
       if (Number.isInteger(nuevoStock)) {
@@ -438,6 +545,50 @@ app.post('/api/admin/actualizar-precio', async (req, res) => {
     res.status(500).json({
       error: `Error BD (${error.code || 'SQL'}): ${error.sqlMessage || error.message}`
     });
+  }
+});
+
+// Ruta para eliminar o dar de baja un producto desde el panel admin
+app.post('/api/admin/eliminar-producto', async (req, res) => {
+  const { password, productoId } = req.body;
+
+  if (password !== 'patosadmin2026') {
+    return res.status(401).json({ error: 'Contraseña de administración incorrecta.' });
+  }
+
+  const idProd = Number(productoId);
+  if (!Number.isSafeInteger(idProd) || idProd <= 0) {
+    return res.status(400).json({ error: 'ID de producto inválido.' });
+  }
+
+  let conexion;
+  try {
+    conexion = await poolConexiones.getConnection();
+    await conexion.beginTransaction();
+
+    await conexion.query(
+      `DELETE i FROM inventario i
+       INNER JOIN variantes_producto v ON v.id = i.variante_id
+       WHERE v.producto_id = ?`,
+      [idProd]
+    );
+    await conexion.query(`DELETE FROM variantes_producto WHERE producto_id = ?`, [idProd]);
+    await conexion.query(`DELETE FROM productos WHERE id = ?`, [idProd]);
+
+    await conexion.commit();
+    res.json({ mensaje: `¡Producto #${idProd} eliminado definitivamente de la tienda!` });
+  } catch (error) {
+    if (conexion) await conexion.rollback().catch(() => {});
+    // Si ya tenía compras asociadas por clave foránea, lo ocultamos (baja lógica)
+    try {
+      await poolConexiones.query(`UPDATE productos SET activo = 0 WHERE id = ?`, [idProd]);
+      await poolConexiones.query(`UPDATE variantes_producto SET activo = 0 WHERE producto_id = ?`, [idProd]);
+      return res.json({ mensaje: `¡Producto #${idProd} retirado del catálogo!` });
+    } catch (err2) {
+      return res.status(500).json({ error: 'No se pudo eliminar el producto.' });
+    }
+  } finally {
+    if (conexion) conexion.release();
   }
 });
 
@@ -465,12 +616,10 @@ app.post('/api/admin/crear-producto', async (req, res) => {
   try {
     conexion = await poolConexiones.getConnection();
 
-    // Aseguramos que la columna imagen soporte fotos subidas directamente (LONGTEXT)
     await conexion.query(`ALTER TABLE productos MODIFY COLUMN imagen LONGTEXT`).catch(() => {});
 
     await conexion.beginTransaction();
 
-    // 1. Insertar en tabla productos
     const [resProd] = await conexion.query(
       `INSERT INTO productos (categoria_id, nombre, descripcion, precio_base, imagen, activo, creado_en, actualizado_en)
        VALUES (?, ?, ?, ?, ?, 1, NOW(), NOW())`,
@@ -480,7 +629,6 @@ app.post('/api/admin/crear-producto', async (req, res) => {
     const nuevoProductoId = resProd.insertId;
     const skuGenerado = `PROD-${nuevoProductoId}-${Date.now().toString().slice(-4)}`;
 
-    // 2. Insertar variante por defecto en variantes_producto (necesario para ver stock y agregar al carrito)
     const [resVar] = await conexion.query(
       `INSERT INTO variantes_producto (producto_id, sku, nombre_variante, precio_override, activo)
        VALUES (?, ?, ?, NULL, 1)`,
@@ -489,7 +637,6 @@ app.post('/api/admin/crear-producto', async (req, res) => {
 
     const nuevaVarianteId = resVar.insertId;
 
-    // 3. Insertar el stock inicial en la tabla inventario
     await conexion.query(
       `INSERT INTO inventario (variante_id, cantidad_disponible, cantidad_reservada)
        VALUES (?, ?, 0)`,
@@ -512,7 +659,7 @@ app.post('/api/admin/crear-producto', async (req, res) => {
   }
 });
 
-// Buscador inteligente de imágenes: sirve fotos subidas a la BD (db-img-ID) y archivos de publico/img sin importar mayúsculas/minúsculas
+// Buscador inteligente de imágenes: sirve fotos subidas a la BD (db-ID.jpg) y archivos de publico/img sin importar mayúsculas/minúsculas
 app.use('/img', async (req, res, next) => {
   const archivoPedido = decodeURIComponent(req.path).replace(/^\/+/, '');
   const archivoMinuscula = archivoPedido.toLowerCase();
@@ -528,7 +675,7 @@ app.use('/img', async (req, res, next) => {
         const mime = partes[0].match(/:(.*?);/)?.[1] || 'image/jpeg';
         const buffer = Buffer.from(partes[1], 'base64');
         res.setHeader('Content-Type', mime);
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Cache-Control', 'no-cache');
         return res.send(buffer);
       }
     } catch (e) {
@@ -561,22 +708,6 @@ app.use('/img', async (req, res, next) => {
   next();
 });
 
-// Normalizador de rutas de imagen para el modo cliente
-function normalizarRutaImagen(id, img) {
-  if (!img) return 'img/Logo.png';
-  const limpio = String(img).trim();
-  if (limpio.startsWith('data:image')) {
-    return `img/db-${id}.jpg`;
-  }
-  if (limpio.startsWith('http://') || limpio.startsWith('https://')) {
-    return limpio;
-  }
-  // Quita 'publico/' o '/' inicial y asegura que empiece con 'img/'
-  const sinPublico = limpio.replace(/^\/?(publico|Publico)\//, '').replace(/^\/+/, '');
-  return sinPublico.startsWith('img/') || sinPublico.startsWith('Img/')
-    ? `img/${sinPublico.slice(4)}`
-    : `img/${sinPublico}`;
-}
 // Soporta tanto 'Publico' como 'publico' en servidores Linux
 app.use(express.static(path.join(__dirname, 'Publico')));
 app.use(express.static(path.join(__dirname, 'publico')));
@@ -1201,7 +1332,7 @@ app.get('/api/productos', async (req, res) => {
       [slugCategoria, slugCategoria]
     );
 
-    res.json(productos);
+    res.json(productos.map(p => ({ ...p, imagen: normalizarRutaImagen(p.id, p.imagen) })));
 
   } catch (error) {
     console.error(error);
@@ -1252,6 +1383,7 @@ app.get('/api/productos/:id', async (req, res) => {
 
     res.json({
       ...productos[0],
+      imagen: normalizarRutaImagen(productos[0].id, productos[0].imagen),
       variantes
     });
 
@@ -1319,6 +1451,7 @@ async function carritoCompleto(req) {
 
     return {
       ...f,
+      imagen: normalizarRutaImagen(f.producto_id, f.imagen),
       precio,
       stock: Math.max(0, Number(f.stock)),
       cantidad,
@@ -1988,3 +2121,4 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Servidor corriendo en http://localhost:${PORT}`);
 });
+
