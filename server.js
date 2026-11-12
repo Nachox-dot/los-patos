@@ -3,6 +3,7 @@ require('dotenv').config();
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const path = require('path');
+const fs = require('fs');
 const { promisify } = require('util');
 const express = require('express');
 const session = require('express-session');
@@ -29,6 +30,20 @@ const transporter =
         }
       })
     : null;
+// Buscador inteligente de imágenes (ignora mayúsculas/minúsculas en Linux)
+app.use('/img', (req, res, next) => {
+  const carpetaImg = path.join(__dirname, 'publico', 'img');
+  const archivoPedido = decodeURIComponent(req.path).replace(/^\/+/, '').toLowerCase();
+
+  fs.readdir(carpetaImg, (err, archivos) => {
+    if (err) return next();
+    const encontrado = archivos.find(a => a.toLowerCase() === archivoPedido);
+    if (encontrado) {
+      return res.sendFile(path.join(carpetaImg, encontrado));
+    }
+    next();
+  });
+});
 
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
