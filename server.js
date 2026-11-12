@@ -91,14 +91,14 @@ app.get(['/admin', '/admin.html'], (req, res) => {
 
     <!-- Clave única arriba para no escribirla dos veces -->
     <div class="card" style="margin-bottom: 24px;">
-      <label for="adminPassword">🔑 Contraseña de Administrador (requerida para cualquier cambio):</label>
+      <label for="adminPassword">Contraseña de Administrador (requerida para cualquier cambio):</label>
       <input type="password" id="adminPassword" required placeholder="Ingresá la clave de admin">
     </div>
 
     <div class="grid">
       <!-- COLUMNA 1: ACTUALIZAR PRECIO / STOCK DE PRODUCTO EXISTENTE -->
       <div class="card">
-        <h2>✏️ Modificar Producto Existente</h2>
+        <h2Modificar Producto Existente</h2>
         <p style="font-size: 14px; color: #555;">Actualizá el precio base o sumá/cambiá el stock en tiempo real.</p>
         
         <form id="formEditar">
@@ -125,7 +125,7 @@ app.get(['/admin', '/admin.html'], (req, res) => {
 
       <!-- COLUMNA 2: AGREGAR NUEVO PRODUCTO COMPLETO -->
       <div class="card">
-        <h2>➕ Agregar Nuevo Producto</h2>
+        <h2>Agregar Nuevo Producto</h2>
         <p style="font-size: 14px; color: #555;">Se publicará en el catálogo con su categoría, variante e inventario listos para comprar.</p>
 
         <form id="formCrear">
