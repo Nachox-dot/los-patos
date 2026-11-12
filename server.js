@@ -512,30 +512,71 @@ app.post('/api/admin/crear-producto', async (req, res) => {
   }
 });
 
-// Buscador inteligente de imágenes (ignora diferencias de mayúsculas/minúsculas en Linux)
-app.use('/img', (req, res, next) => {
+// Buscador inteligente de imágenes: sirve fotos subidas a la BD (db-img-ID) y archivos de publico/img sin importar mayúsculas/minúsculas
+app.use('/img', async (req, res, next) => {
+  const archivoPedido = decodeURIComponent(req.path).replace(/^\/+/, '');
+  const archivoMinuscula = archivoPedido.toLowerCase();
+
+  // 1. Si es una imagen subida desde el panel admin guardada en la base de datos (formato: db-15.jpg)
+  const matchDb = archivoMinuscula.match(/^db-(\d+)\.jpg$/);
+  if (matchDb) {
+    try {
+      const idProd = Number(matchDb[1]);
+      const [filas] = await poolConexiones.query('SELECT imagen FROM productos WHERE id = ?', [idProd]);
+      if (filas.length && filas[0].imagen && filas[0].imagen.startsWith('data:image')) {
+        const partes = filas[0].imagen.split(',');
+        const mime = partes[0].match(/:(.*?);/)?.[1] || 'image/jpeg';
+        const buffer = Buffer.from(partes[1], 'base64');
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        return res.send(buffer);
+      }
+    } catch (e) {
+      console.error('Error sirviendo imagen desde BD:', e);
+    }
+  }
+
+  // 2. Si es un archivo dentro de publico/img (ignorando mayúsculas/minúsculas y extensión .jpg/.png)
   const carpetasPosibles = [
     path.join(__dirname, 'publico', 'img'),
     path.join(__dirname, 'Publico', 'img')
   ];
-  const archivoPedido = decodeURIComponent(req.path).replace(/^\/+/, '').toLowerCase();
+  const nombreSinExt = archivoMinuscula.replace(/\.(jpg|jpeg|png|webp)$/, '');
 
   for (const carpeta of carpetasPosibles) {
     if (fs.existsSync(carpeta)) {
       try {
         const archivos = fs.readdirSync(carpeta);
-        const encontrado = archivos.find(a => a.toLowerCase() === archivoPedido);
+        const encontrado =
+          archivos.find(a => a.toLowerCase() === archivoMinuscula) ||
+          archivos.find(a => a.toLowerCase().replace(/\.(jpg|jpeg|png|webp)$/, '') === nombreSinExt);
         if (encontrado) {
           return res.sendFile(path.join(carpeta, encontrado));
         }
       } catch (e) {
-        // Ignorar error de lectura y seguir
+        // Ignorar error de lectura
       }
     }
   }
   next();
 });
 
+// Normalizador de rutas de imagen para el modo cliente
+function normalizarRutaImagen(id, img) {
+  if (!img) return 'img/Logo.png';
+  const limpio = String(img).trim();
+  if (limpio.startsWith('data:image')) {
+    return `img/db-${id}.jpg`;
+  }
+  if (limpio.startsWith('http://') || limpio.startsWith('https://')) {
+    return limpio;
+  }
+  // Quita 'publico/' o '/' inicial y asegura que empiece con 'img/'
+  const sinPublico = limpio.replace(/^\/?(publico|Publico)\//, '').replace(/^\/+/, '');
+  return sinPublico.startsWith('img/') || sinPublico.startsWith('Img/')
+    ? `img/${sinPublico.slice(4)}`
+    : `img/${sinPublico}`;
+}
 // Soporta tanto 'Publico' como 'publico' en servidores Linux
 app.use(express.static(path.join(__dirname, 'Publico')));
 app.use(express.static(path.join(__dirname, 'publico')));
