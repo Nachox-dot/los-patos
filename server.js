@@ -1,13 +1,11 @@
 require('dotenv').config();
 
 const crypto = require('crypto');
-const dns = require('dns').promises;
 const fs = require('fs');
 const path = require('path');
 const { promisify } = require('util');
 const express = require('express');
 const session = require('express-session');
-const nodemailer = require('nodemailer');
 const poolConexiones = require('./db');
 
 const scrypt = promisify(crypto.scrypt);
