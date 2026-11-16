@@ -2115,6 +2115,58 @@ app.get('/api/pedidos/:numero', async (req, res) => {
   }
 });
 
+// ---------- BLOQUEO DE ACCESO A ADMIN ----------
+// Middleware que bloquea a clientes no logueados o sin permiso de staff
+function exigirAccesoStaff(req, res, next) {
+  // 1. Si no inició sesión en absoluto, lo mandamos al login
+  if (!req.session || !req.session.usuario_id) {
+    // Si pidió datos por fetch (API), devolvemos error 401 JSON
+    if (req.path.startsWith('/api/')) {
+      return res.status(401).json({ error: 'No autenticado. Iniciá sesión.' });
+    }
+    // Si entró por navegador, lo redirigimos a la pantalla de acceso
+    return res.redirect('/acceso-equipo');
+  }
+
+  // 2. Si inició sesión, pero es un 'cliente' común, le prohibimos la entrada (Error 403)
+  if (req.session.rol === 'cliente') {
+    if (req.path.startsWith('/api/')) {
+      return res.status(403).json({ error: 'Acceso denegado: zona exclusiva del equipo.' });
+    }
+    return res.status(403).send(`
+      <div style="font-family:sans-serif;text-align:center;margin-top:60px;">
+        <h1 style="color:#b42318;">403 - Acceso Restringido</h1>
+        <p>Esta sección es exclusiva para personal autorizado de Los Patos.</p>
+        <a href="/catalogo">Volver a la tienda</a>
+      </div>
+    `);
+  }
+
+  // 3. Si es 'admin' o 'empleado', lo dejamos pasar
+  next();
+}
+
+// ---------- URLs LIMPIAS ----------
+
+// 1. Ruta limpia y protegida para el panel interno (solo empleados y admin)
+app.get('/admin', exigirAccesoStaff, (req, res) => {
+  // Acá servimos el HTML del panel interno (o res.sendFile desde una carpeta privada 'vistas/')
+  res.sendFile(path.join(__dirname, 'privado', 'admin.html'));
+});
+
+// 2. Bloqueamos explícitamente intentos viejos de entrar a /admin o /admin.html
+app.get(['/admin', '/admin.html'], (req, res) => {
+  res.redirect('/admin');
+});
+
+// 3. URLs limpias para toda la tienda (ej: /catalogo en vez de /catalogo.html)
+const paginasPublicas = ['index', 'catalogo', 'producto', 'carrito', 'checkout', 'login', 'registro', 'verificar', 'confirmacion'];
+paginasPublicas.forEach((pagina) => {
+  app.get(`/${pagina}`, (req, res) => {
+    res.sendFile(path.join(__dirname, 'publico', `${pagina}.html`));
+  });
+});
+
 // ---------- INICIAR SERVIDOR ----------
 
 const PORT = process.env.PORT || 3000;
