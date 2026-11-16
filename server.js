@@ -839,40 +839,33 @@ const PROVINCIAS_VALIDAS = new Set([
   'Tucumán'
 ]);
 
-async function esCorreoConServidorReal(email) {
-  const partes = String(email).trim().toLowerCase().split('@');
-  if (partes.length !== 2) return false;
-  const dominio = partes[1];
+async function enviarEmailPorGmail({ para, asunto, html }) {
+  const scriptUrl = process.env.GMAIL_SCRIPT_URL ? process.env.GMAIL_SCRIPT_URL.trim() : '';
 
-  if (DOMINIOS_BLOQUEADOS.has(dominio)) {
-    return false;
+  if (!scriptUrl) {
+    throw new Error('Falta configurar GMAIL_SCRIPT_URL en las variables de entorno de Render');
   }
 
-  try {
-    const registrosMx = await dns.resolveMx(dominio);
-    return (
-      Array.isArray(registrosMx) &&
-      registrosMx.length > 0 &&
-      registrosMx.some((r) => r.exchange && r.exchange.trim().length > 0)
-    );
-  } catch {
-    return false;
+  const respuesta = await fetch(scriptUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ para, asunto, html }),
+    redirect: 'follow'
+  });
+
+  if (!respuesta.ok) {
+    throw new Error(`Error al conectar con Google Apps Script (${respuesta.status})`);
   }
 }
 
 async function enviarEmailVerificacion(emailDestino, nombreCliente, codigo) {
-  if (!transporter) {
-    throw new Error('Falta configurar EMAIL_USUARIO y EMAIL_PASSWORD en .env');
-  }
-
-  await transporter.sendMail({
-    from: `"Los Patos Tienda" <${process.env.EMAIL_USUARIO.trim()}>`,
-    to: emailDestino,
-    subject: `Tu código de verificación es ${codigo} | Los Patos`,
+  await enviarEmailPorGmail({
+    para: emailDestino,
+    asunto: `Tu código de verificación es ${codigo} | Los Patos`,
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e0e0e0; border-radius: 10px; color: #222;">
         <h2 style="margin-top: 0; color: #1f3b2c;">¡Hola, ${nombreCliente}!</h2>
-        <p>Gracias por registrarte en <strong>Los Patos</strong>. Para validar que este correo es tuyo y poder enviarte tus comprobantes de compra, ingresá el siguiente código de 6 dígitos en la página:</p>
+        <p>Gracias por registrarte en <strong>Los Patos</strong>. Para validar tu cuenta y recibir tus comprobantes de compra, ingresá el siguiente código de 6 dígitos en la web:</p>
         <div style="margin: 24px 0; padding: 16px; background: #f4f7f5; border-radius: 8px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #1f3b2c;">
           ${codigo}
         </div>
@@ -883,8 +876,6 @@ async function enviarEmailVerificacion(emailDestino, nombreCliente, codigo) {
 }
 
 async function enviarComprobantePedido(pedido) {
-  if (!transporter) return;
-
   const filasHtml = pedido.items
     .map(
       (item) => `
@@ -908,20 +899,18 @@ async function enviarComprobantePedido(pedido) {
         </tr>`
       : '';
 
-  const baseUrl = (process.env.URL_BASE || 'http://localhost:3000').replace(/\/+$/, '');
-  const urlComprobante = `${baseUrl}/confirmacion.html?pedido=${encodeURIComponent(
+  const baseUrl = (process.env.URL_BASE || 'https://los-patos.onrender.com').replace(/\/+$/, '');
+  const urlComprobante = `${baseUrl}/confirmacion?pedido=${encodeURIComponent(
     pedido.numero
   )}&token=${encodeURIComponent(pedido.token)}`;
 
-  await transporter.sendMail({
-    from: `"Los Patos Tienda" <${process.env.EMAIL_USUARIO.trim()}>`,
-    to: pedido.email,
-    subject: `Comprobante de tu pedido #${pedido.numero} | Los Patos`,
+  await enviarEmailPorGmail({
+    para: pedido.email,
+    asunto: `Comprobante de tu pedido #${pedido.numero} | Los Patos`,
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e0e0e0; border-radius: 10px; color: #222;">
         <h2 style="margin-top: 0; color: #1f3b2c;">¡Gracias por tu compra, ${pedido.cliente}!</h2>
         <p>Tu pedido <strong>#${pedido.numero}</strong> fue registrado correctamente en <strong>Los Patos</strong>.</p>
-        
         <h3 style="border-bottom: 2px solid #1f3b2c; padding-bottom: 6px;">Detalle del pedido</h3>
         <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
           ${filasHtml}
@@ -939,7 +928,6 @@ async function enviarComprobantePedido(pedido) {
             <td style="padding: 10px 0; font-size: 18px; font-weight: bold; text-align: right; border-top: 2px solid #ddd;">${formatoMoneda(pedido.total)}</td>
           </tr>
         </table>
-
         <p style="margin: 6px 0;"><strong>Método de pago:</strong> ${
           pedido.pago === 'transferencia' ? 'Transferencia bancaria' : 'Efectivo al retirar en el local'
         }</p>
@@ -947,7 +935,6 @@ async function enviarComprobantePedido(pedido) {
           pedido.entrega === 'domicilio' ? `Envío a domicilio (${pedido.direccion})` : 'Retiro en el local'
         }</p>
         ${pedido.nota ? `<p style="margin: 6px 0;"><strong>Nota:</strong> ${pedido.nota}</p>` : ''}
-
         <div style="margin-top: 24px; text-align: center;">
           <a href="${urlComprobante}" style="display: inline-block; padding: 12px 20px; background: #1f3b2c; color: #fff; text-decoration: none; border-radius: 6px; font-weight: bold;">
             Ver comprobante online
