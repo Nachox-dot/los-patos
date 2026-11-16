@@ -965,14 +965,6 @@ app.post('/registro', async (req, res) => {
     return responderError(res, 400, 'Correo electrónico inválido (debe incluir letras antes del @)');
   }
 
-  if (!(await esCorreoConServidorReal(emailLimpio))) {
-    return responderError(
-      res,
-      400,
-      'El correo ingresado no pertenece a un proveedor de correo real o válido. Usá un correo verdadero (ej: Gmail, Outlook, Yahoo, etc.)'
-    );
-  }
-
   if (
     !texto(b.telefono, 30) ||
     !regexTelefono.test(b.telefono.trim())
