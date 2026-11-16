@@ -18,17 +18,6 @@ if (!process.env.SECRETO_SESION) {
 // Necesario para que las cookies de sesión funcionen detrás del HTTPS de Render
 app.set('trust proxy', 1);
 
-const transporter =
-  process.env.EMAIL_USUARIO && process.env.EMAIL_PASSWORD
-    ? nodemailer.createTransport({
-        service: 'gmail',
-        auth: {
-          user: process.env.EMAIL_USUARIO.trim(),
-          pass: process.env.EMAIL_PASSWORD.replace(/\s+/g, '')
-        }
-      })
-    : null;
-
 // Límite ampliado a 10MB para permitir subir fotos desde el panel admin
 app.use(express.urlencoded({ extended: false, limit: '10mb' }));
 app.use(express.json({ limit: '10mb' }));
