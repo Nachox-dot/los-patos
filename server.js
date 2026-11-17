@@ -1061,7 +1061,7 @@ app.post('/registro', async (req, res) => {
     responderError(
       res,
       500,
-      'No se pudo enviar el correo de verificación. Revisá que el correo exista y que EMAIL_USUARIO / EMAIL_PASSWORD estén bien configurados'
+      `No se pudo enviar el correo de verificación (${error.message})`
     );
 
   } finally {
