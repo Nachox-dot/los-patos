@@ -837,16 +837,20 @@ async function enviarEmailPorGmail({ para, asunto, html }) {
 
   const respuesta = await fetch(scriptUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ para, asunto, html }),
     redirect: 'follow'
   });
 
-  if (!respuesta.ok) {
-    throw new Error(`Error al conectar con Google Apps Script (${respuesta.status})`);
+  const textoRespuesta = (await respuesta.text()).trim();
+
+  if (!respuesta.ok || textoRespuesta !== 'OK') {
+    const detalle = textoRespuesta.startsWith('<!DOCTYPE') || textoRespuesta.startsWith('<html')
+      ? 'Google devolvió una página HTML (revisá que "Quién tiene acceso" sea "Cualquier persona")'
+      : textoRespuesta.slice(0, 140);
+    throw new Error(`Apps Script no envió el correo: ${detalle}`);
   }
 }
-
 async function enviarEmailVerificacion(emailDestino, nombreCliente, codigo) {
   await enviarEmailPorGmail({
     para: emailDestino,
