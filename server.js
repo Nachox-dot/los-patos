@@ -15,10 +15,12 @@ if (!process.env.SECRETO_SESION) {
   throw new Error('Falta SECRETO_SESION en el archivo .env');
 }
 
-// Necesario para que las cookies de sesión funcionen detrás del HTTPS de Render
+const CARPETA_PUBLICA = fs.existsSync(path.join(__dirname, 'publico'))
+  ? path.join(__dirname, 'publico')
+  : path.join(__dirname, 'Publico');
+
 app.set('trust proxy', 1);
 
-// Límite ampliado a 10MB para permitir subir fotos desde el panel admin
 app.use(express.urlencoded({ extended: false, limit: '10mb' }));
 app.use(express.json({ limit: '10mb' }));
 
@@ -34,7 +36,225 @@ app.use(session({
   }
 }));
 
-// Normalizador de rutas de imagen para el modo cliente
+// ---------- INICIALIZACIÓN DE TABLAS DE PERMISOS Y AUDITORÍA ----------
+
+async function inicializarTablasInternas() {
+  try {
+    await poolConexiones.query(`
+      CREATE TABLE IF NOT EXISTS permisos_staff (
+        usuario_id INT PRIMARY KEY,
+        puede_crear_productos TINYINT(1) NOT NULL DEFAULT 0,
+        puede_editar_productos TINYINT(1) NOT NULL DEFAULT 0,
+        puede_eliminar_productos TINYINT(1) NOT NULL DEFAULT 0,
+        puede_ver_pedidos TINYINT(1) NOT NULL DEFAULT 1,
+        puede_gestionar_equipo TINYINT(1) NOT NULL DEFAULT 0,
+        actualizado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT fk_permisos_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
+      )
+    `);
+
+    await poolConexiones.query(`
+      CREATE TABLE IF NOT EXISTS auditoria_admin (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        usuario_id INT NULL,
+        usuario_nombre VARCHAR(160) NOT NULL,
+        usuario_email VARCHAR(160) NOT NULL,
+        accion VARCHAR(80) NOT NULL,
+        detalle VARCHAR(500) NOT NULL,
+        creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Garantizar permisos completos a los administradores existentes
+    await poolConexiones.query(`
+      INSERT INTO permisos_staff (
+        usuario_id,
+        puede_crear_productos,
+        puede_editar_productos,
+        puede_eliminar_productos,
+        puede_ver_pedidos,
+        puede_gestionar_equipo
+      )
+      SELECT id, 1, 1, 1, 1, 1
+      FROM usuarios
+      WHERE rol = 'admin'
+      ON DUPLICATE KEY UPDATE
+        puede_crear_productos = 1,
+        puede_editar_productos = 1,
+        puede_eliminar_productos = 1,
+        puede_ver_pedidos = 1,
+        puede_gestionar_equipo = 1
+    `);
+  } catch (error) {
+    console.error('Error al inicializar tablas internas:', error);
+  }
+}
+
+inicializarTablasInternas();
+
+async function obtenerPermisosUsuario(usuarioId, rol) {
+  if (rol === 'admin') {
+    return {
+      puede_crear_productos: 1,
+      puede_editar_productos: 1,
+      puede_eliminar_productos: 1,
+      puede_ver_pedidos: 1,
+      puede_gestionar_equipo: 1
+    };
+  }
+
+  const [filas] = await poolConexiones.query(
+    `SELECT
+       puede_crear_productos,
+       puede_editar_productos,
+       puede_eliminar_productos,
+       puede_ver_pedidos,
+       puede_gestionar_equipo
+     FROM permisos_staff
+     WHERE usuario_id = ?`,
+    [usuarioId]
+  );
+
+  if (!filas.length) {
+    return {
+      puede_crear_productos: 0,
+      puede_editar_productos: 0,
+      puede_eliminar_productos: 0,
+      puede_ver_pedidos: 0,
+      puede_gestionar_equipo: 0
+    };
+  }
+
+  return {
+    puede_crear_productos: Number(filas[0].puede_crear_productos) ? 1 : 0,
+    puede_editar_productos: Number(filas[0].puede_editar_productos) ? 1 : 0,
+    puede_eliminar_productos: Number(filas[0].puede_eliminar_productos) ? 1 : 0,
+    puede_ver_pedidos: Number(filas[0].puede_ver_pedidos) ? 1 : 0,
+    puede_gestionar_equipo: Number(filas[0].puede_gestionar_equipo) ? 1 : 0
+  };
+}
+
+async function registrarAuditoria(req, accion, detalle) {
+  try {
+    const uid = req.session?.usuario_id || null;
+    let nombre = 'Sistema';
+    let email = 'sistema@lospatos';
+
+    if (uid) {
+      const [u] = await poolConexiones.query(
+        'SELECT nombre, apellido, email FROM usuarios WHERE id = ?',
+        [uid]
+      );
+      if (u.length) {
+        nombre = `${u[0].nombre} ${u[0].apellido}`.trim();
+        email = u[0].email;
+      }
+    }
+
+    await poolConexiones.query(
+      `INSERT INTO auditoria_admin (usuario_id, usuario_nombre, usuario_email, accion, detalle, creado_en)
+       VALUES (?, ?, ?, ?, ?, NOW())`,
+      [uid, nombre, email, accion, String(detalle).slice(0, 500)]
+    );
+  } catch (error) {
+    console.error('Error registrando auditoría:', error);
+  }
+}
+
+// ---------- MIDDLEWARE DE SEGURIDAD Y PERMISOS GRANULARES ----------
+
+async function exigirAccesoStaff(req, res, next) {
+  if (!req.session || !req.session.usuario_id) {
+    if (req.path.startsWith('/api/')) {
+      return res.status(401).json({ error: 'No autenticado. Iniciá sesión con tu cuenta del equipo.' });
+    }
+    return res.redirect('/login');
+  }
+
+  try {
+    const [filas] = await poolConexiones.query(
+      'SELECT id, nombre, apellido, email, rol, activo FROM usuarios WHERE id = ?',
+      [req.session.usuario_id]
+    );
+
+    const usuario = filas[0];
+    if (!usuario || !usuario.activo || usuario.rol === 'cliente') {
+      if (req.path.startsWith('/api/')) {
+        return res.status(403).json({ error: 'Acceso denegado: cuenta sin acceso al panel interno.' });
+      }
+      return res.status(403).send(`
+        <div style="font-family: Arial, sans-serif; text-align: center; margin-top: 80px; color: #222;">
+          <h1 style="color: #b42318;">403 - Acceso Restringido</h1>
+          <p>Esta sección es exclusiva para el personal autorizado de <strong>Los Patos</strong>.</p>
+          <a href="/catalogo" style="display: inline-block; margin-top: 15px; padding: 10px 18px; background: #1f3b2c; color: #fff; text-decoration: none; border-radius: 6px;">Volver a la tienda</a>
+        </div>
+      `);
+    }
+
+    req.session.rol = usuario.rol;
+    req.staffUsuario = usuario;
+    req.staffPermisos = await obtenerPermisosUsuario(usuario.id, usuario.rol);
+    next();
+  } catch (error) {
+    console.error('Error verificando sesión de staff:', error);
+    res.status(500).json({ error: 'Error verificando permisos de sesión.' });
+  }
+}
+
+function exigirPermiso(clavePermiso) {
+  return (req, res, next) => {
+    if (!req.staffPermisos || !req.staffPermisos[clavePermiso]) {
+      return res.status(403).json({
+        error: 'No tenés permiso habilitado para realizar esta acción. Consultá con un administrador.'
+      });
+    }
+    next();
+  };
+}
+
+// ---------- GESTIÓN DE URLs LIMPIAS (SIN .HTML) ----------
+
+app.get(['/admin.html', '/gestion'], (req, res) => {
+  res.redirect(301, '/admin');
+});
+
+app.get('/admin', exigirAccesoStaff, (req, res) => {
+  const rutaPrivada = path.join(__dirname, 'privado', 'admin.html');
+  if (!fs.existsSync(rutaPrivada)) {
+    return res.status(500).send('Falta crear el archivo privado/admin.html en el repositorio.');
+  }
+  res.sendFile(rutaPrivada);
+});
+
+app.get(/^\/([a-zA-Z0-9_-]+)\.html$/, (req, res, next) => {
+  const nombrePagina = req.params[0];
+  const archivoFisico = path.join(CARPETA_PUBLICA, `${nombrePagina}.html`);
+
+  if (fs.existsSync(archivoFisico)) {
+    const queryIndex = req.originalUrl.indexOf('?');
+    const queryString = queryIndex !== -1 ? req.originalUrl.slice(queryIndex) : '';
+    const destino = nombrePagina === 'index' ? '/' : `/${nombrePagina}`;
+    return res.redirect(301, `${destino}${queryString}`);
+  }
+  next();
+});
+
+app.get('/', (req, res) => {
+  res.sendFile(path.join(CARPETA_PUBLICA, 'index.html'));
+});
+
+app.get(/^\/([a-zA-Z0-9_-]+)$/, (req, res, next) => {
+  const nombrePagina = req.params[0];
+  const archivoFisico = path.join(CARPETA_PUBLICA, `${nombrePagina}.html`);
+
+  if (fs.existsSync(archivoFisico)) {
+    return res.sendFile(archivoFisico);
+  }
+  next();
+});
+
+// ---------- NORMALIZADOR Y SERVIDOR DE IMÁGENES ----------
+
 function normalizarRutaImagen(id, img) {
   if (!img) return 'img/Logo.png';
   const limpio = String(img).trim();
@@ -50,608 +270,10 @@ function normalizarRutaImagen(id, img) {
     : `img/${sinPublico}`;
 }
 
-// ---------- PANEL DE ADMINISTRACIÓN INTEGRADO (EDITAR + ELIMINAR + CREAR PRODUCTOS) ----------
-
-app.get(['/admin', '/admin.html'], (req, res) => {
-  res.send(`<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Panel de Administración | Los Patos</title>
-  <style>
-    body { font-family: Arial, sans-serif; background: #f4f7f5; color: #222; margin: 0; padding: 20px; }
-    .wrapper { max-width: 980px; margin: 20px auto; }
-    .header-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
-    .header-bar h1 { color: #1f3b2c; margin: 0; font-size: 26px; }
-    .back-link { color: #1f3b2c; font-weight: bold; text-decoration: none; background: #fff; padding: 10px 16px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 24px; align-items: start; }
-    .card { background: #fff; padding: 24px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
-    .card h2 { color: #1f3b2c; margin-top: 0; font-size: 20px; border-bottom: 2px solid #e8efeb; padding-bottom: 10px; }
-    .form-group { margin-bottom: 14px; }
-    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    label { display: block; margin-bottom: 5px; font-weight: bold; font-size: 14px; color: #333; }
-    small { display: block; color: #666; font-size: 12px; margin-top: 3px; }
-    input, select, textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 14px; font-family: inherit; }
-    textarea { resize: vertical; min-height: 65px; }
-    button { width: 100%; background: #1f3b2c; color: #fff; border: none; padding: 12px 20px; font-weight: bold; border-radius: 6px; cursor: pointer; font-size: 15px; margin-top: 8px; transition: background 0.2s; }
-    button:hover { background: #2b523e; }
-    .btn-secundario { background: #20834c; }
-    .btn-secundario:hover { background: #196b3d; }
-    .btn-peligro { background: #b42318; margin-top: 10px; }
-    .btn-peligro:hover { background: #8f1c13; }
-    .mensaje { margin-top: 15px; padding: 12px; border-radius: 6px; display: none; font-weight: bold; font-size: 14px; }
-    .exito { background: #e2f0d9; color: #274e13; border: 1px solid #b6d7a8; }
-    .error { background: #fce4d6; color: #a61c00; border: 1px solid #f4cccc; }
-    .preview-box { margin-top: 8px; text-align: center; display: none; }
-    .preview-box img { max-height: 140px; border-radius: 8px; border: 1px solid #ddd; object-fit: cover; }
-  </style>
-</head>
-<body>
-  <div class="wrapper">
-    <div class="header-bar">
-      <h1>Panel de Administración - Los Patos</h1>
-      <a href="/catalogo.html" class="back-link">← Ir al Catálogo</a>
-    </div>
-
-    <div class="card" style="margin-bottom: 24px;">
-      <label for="adminPassword">🔑 Contraseña de Administrador (requerida para cualquier cambio):</label>
-      <input type="password" id="adminPassword" required placeholder="Ingresá la clave de admin (ej: patosadmin2026)">
-    </div>
-
-    <div class="grid">
-      <!-- COLUMNA 1: MODIFICAR O ELIMINAR PRODUCTO EXISTENTE -->
-      <div class="card">
-        <h2>✏️ Modificar / Eliminar Producto</h2>
-        <p style="font-size: 14px; color: #555;">Actualizá el precio, el stock, la foto o eliminá un producto existente.</p>
-        
-        <form id="formEditar">
-          <div class="form-group">
-            <label for="productoId">Seleccionar Producto:</label>
-            <select id="productoId" required>
-              <option value="">Cargando productos...</option>
-            </select>
-          </div>
-          <div class="form-row">
-            <div class="form-group">
-              <label for="nuevoPrecio">Nuevo Precio (ARS):</label>
-              <input type="number" step="0.01" id="nuevoPrecio" required placeholder="Ej: 28000">
-            </div>
-            <div class="form-group">
-              <label for="nuevoStock">Nuevo Stock (Opcional):</label>
-              <input type="number" id="nuevoStock" placeholder="Dejar vacío para no tocar">
-            </div>
-          </div>
-          <div class="form-group">
-            <label for="archivoImgEditar">Cambiar Foto (Opcional):</label>
-            <input type="file" id="archivoImgEditar" accept="image/*">
-            <div class="preview-box" id="previewBoxEditar">
-              <img id="previewImgEditar" src="" alt="Vista previa">
-            </div>
-          </div>
-          <button type="submit">Actualizar Producto</button>
-          <button type="button" id="btnEliminar" class="btn-peligro">🗑️ Eliminar Producto Seleccionado</button>
-        </form>
-        <div id="alertaEditar" class="mensaje"></div>
-      </div>
-
-      <!-- COLUMNA 2: AGREGAR NUEVO PRODUCTO COMPLETO -->
-      <div class="card">
-        <h2>➕ Agregar Nuevo Producto</h2>
-        <p style="font-size: 14px; color: #555;">Se publicará en el catálogo con su categoría, variante e inventario listos para comprar.</p>
-
-        <form id="formCrear">
-          <div class="form-group">
-            <label for="catNuevo">Categoría:</label>
-            <select id="catNuevo" required>
-              <option value="">Cargando categorías...</option>
-            </select>
-          </div>
-
-          <div class="form-group">
-            <label for="nombreNuevo">Nombre del Producto:</label>
-            <input type="text" id="nombreNuevo" required placeholder="Ej: Perfume floral / Remera básica">
-          </div>
-
-          <div class="form-group">
-            <label for="descNuevo">Descripción corta:</label>
-            <textarea id="descNuevo" required placeholder="Ej: Perfume de fragancia floral / Remera de uso diario"></textarea>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group">
-              <label for="precioNuevo">Precio Base (ARS):</label>
-              <input type="number" step="0.01" id="precioNuevo" required placeholder="Ej: 28000">
-            </div>
-            <div class="form-group">
-              <label for="stockNuevo">Stock Disponible:</label>
-              <input type="number" id="stockNuevo" required value="15" min="0" placeholder="Ej: 15">
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label for="varianteNuevo">Nombre de Variante (Talle / Color / Presentación):</label>
-            <input type="text" id="varianteNuevo" required value="Única" placeholder="Ej: Negro - Talle M / 100ml / Única">
-            <small>Aparece en el desplegable "Elegí tu variante" en la ficha del producto.</small>
-          </div>
-
-          <div class="form-group">
-            <label for="archivoImg">Subir Foto desde tu PC / Celular:</label>
-            <input type="file" id="archivoImg" accept="image/*">
-            <small>O si preferís usar una foto que ya está en GitHub o un link, escribila abajo:</small>
-            <input type="text" id="rutaImg" style="margin-top:6px;" placeholder="Ej: img/Difusor.jpg o https://...">
-            <div class="preview-box" id="previewBox">
-              <img id="previewImg" src="" alt="Vista previa">
-            </div>
-          </div>
-
-          <button type="submit" class="btn-secundario">Publicar Producto en la Tienda</button>
-        </form>
-        <div id="alertaCrear" class="mensaje"></div>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    let imagenBase64Cargada = '';
-    let imagenBase64Editar = '';
-
-    function procesarArchivoImagen(file, callback) {
-      if (!file) return callback('');
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const maxDim = 800;
-          let w = img.width;
-          let h = img.height;
-          if (w > maxDim || h > maxDim) {
-            if (w > h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
-            else { w = Math.round(w * (maxDim / h)); h = maxDim; }
-          }
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          callback(canvas.toDataURL('image/jpeg', 0.82));
-        };
-        img.src = ev.target.result;
-      };
-      reader.readAsDataURL(file);
-    }
-
-    document.getElementById('archivoImg').addEventListener('change', (e) => {
-      procesarArchivoImagen(e.target.files[0], (base64) => {
-        imagenBase64Cargada = base64;
-        const box = document.getElementById('previewBox');
-        if (base64) {
-          document.getElementById('previewImg').src = base64;
-          box.style.display = 'block';
-        } else {
-          box.style.display = 'none';
-        }
-      });
-    });
-
-    document.getElementById('archivoImgEditar').addEventListener('change', (e) => {
-      procesarArchivoImagen(e.target.files[0], (base64) => {
-        imagenBase64Editar = base64;
-        const box = document.getElementById('previewBoxEditar');
-        if (base64) {
-          document.getElementById('previewImgEditar').src = base64;
-          box.style.display = 'block';
-        } else {
-          box.style.display = 'none';
-        }
-      });
-    });
-
-    async function cargarDatosIniciales() {
-      const selectProd = document.getElementById('productoId');
-      const selectCat = document.getElementById('catNuevo');
-
-      try {
-        const res = await fetch('/api/admin/productos');
-        const datos = await res.json();
-        if (!res.ok || !Array.isArray(datos)) throw new Error(datos.error || 'Error');
-        selectProd.innerHTML = '<option value="">-- Seleccioná un producto --</option>';
-        datos.forEach(p => {
-          const opt = document.createElement('option');
-          opt.value = p.id;
-          opt.dataset.precio = p.precio_base;
-          opt.textContent = '#' + p.id + ' - ' + p.nombre + ' ($' + p.precio_base + ' | Stock: ' + p.stock_total + ')';
-          selectProd.appendChild(opt);
-        });
-      } catch (e) {
-        selectProd.innerHTML = '<option value="">Error BD: ' + e.message + '</option>';
-      }
-
-      try {
-        const resCat = await fetch('/api/categorias');
-        const cats = await resCat.json();
-        if (Array.isArray(cats) && cats.length > 0) {
-          selectCat.innerHTML = '<option value="">-- Seleccioná una categoría --</option>';
-          cats.forEach(c => {
-            const opt = document.createElement('option');
-            opt.value = c.id;
-            opt.textContent = c.nombre;
-            selectCat.appendChild(opt);
-          });
-        } else {
-          selectCat.innerHTML = '<option value="1">Categoría General (#1)</option>';
-        }
-      } catch (e) {
-        selectCat.innerHTML = '<option value="1">Categoría General (#1)</option>';
-      }
-    }
-
-    document.getElementById('productoId').addEventListener('change', (e) => {
-      const opt = e.target.selectedOptions[0];
-      if (opt && opt.dataset.precio) {
-        document.getElementById('nuevoPrecio').value = opt.dataset.precio;
-      }
-    });
-
-    cargarDatosIniciales();
-
-    // Evento: Actualizar Producto Existente
-    document.getElementById('formEditar').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const password = document.getElementById('adminPassword').value;
-      const productoId = document.getElementById('productoId').value;
-      const precio = document.getElementById('nuevoPrecio').value;
-      const stock = document.getElementById('nuevoStock').value;
-      const alerta = document.getElementById('alertaEditar');
-
-      if (!password) {
-        alerta.style.display = 'block';
-        alerta.className = 'mensaje error';
-        alerta.textContent = 'Ingresá la contraseña de administrador arriba de todo.';
-        return;
-      }
-
-      try {
-        const respuesta = await fetch('/api/admin/actualizar-precio', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            password,
-            productoId,
-            precio,
-            stock,
-            imagen: imagenBase64Editar || undefined
-          })
-        });
-        const resultado = await respuesta.json();
-        alerta.style.display = 'block';
-        if (respuesta.ok) {
-          alerta.className = 'mensaje exito';
-          alerta.textContent = resultado.mensaje;
-          document.getElementById('nuevoStock').value = '';
-          document.getElementById('archivoImgEditar').value = '';
-          document.getElementById('previewBoxEditar').style.display = 'none';
-          imagenBase64Editar = '';
-          cargarDatosIniciales();
-        } else {
-          alerta.className = 'mensaje error';
-          alerta.textContent = resultado.error || 'Error al actualizar';
-        }
-      } catch (err) {
-        alerta.style.display = 'block';
-        alerta.className = 'mensaje error';
-        alerta.textContent = 'Error de conexión con el servidor.';
-      }
-    });
-
-    // Evento: Eliminar Producto
-    document.getElementById('btnEliminar').addEventListener('click', async () => {
-      const password = document.getElementById('adminPassword').value;
-      const productoId = document.getElementById('productoId').value;
-      const alerta = document.getElementById('alertaEditar');
-
-      if (!password) {
-        alerta.style.display = 'block';
-        alerta.className = 'mensaje error';
-        alerta.textContent = 'Ingresá la contraseña de administrador arriba de todo.';
-        return;
-      }
-      if (!productoId) {
-        alerta.style.display = 'block';
-        alerta.className = 'mensaje error';
-        alerta.textContent = 'Seleccioná primero qué producto querés eliminar.';
-        return;
-      }
-      if (!confirm('¿Estás seguro de que querés eliminar el producto #' + productoId + ' del catálogo?')) {
-        return;
-      }
-
-      try {
-        const respuesta = await fetch('/api/admin/eliminar-producto', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password, productoId })
-        });
-        const resultado = await respuesta.json();
-        alerta.style.display = 'block';
-        if (respuesta.ok) {
-          alerta.className = 'mensaje exito';
-          alerta.textContent = resultado.mensaje;
-          document.getElementById('nuevoPrecio').value = '';
-          cargarDatosIniciales();
-        } else {
-          alerta.className = 'mensaje error';
-          alerta.textContent = resultado.error || 'No se pudo eliminar.';
-        }
-      } catch (err) {
-        alerta.style.display = 'block';
-        alerta.className = 'mensaje error';
-        alerta.textContent = 'Error de conexión con el servidor.';
-      }
-    });
-
-    // Evento: Crear Nuevo Producto
-    document.getElementById('formCrear').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const password = document.getElementById('adminPassword').value;
-      const alerta = document.getElementById('alertaCrear');
-
-      if (!password) {
-        alerta.style.display = 'block';
-        alerta.className = 'mensaje error';
-        alerta.textContent = 'Ingresá la contraseña de administrador arriba de todo.';
-        return;
-      }
-
-      const imagenFinal = imagenBase64Cargada || document.getElementById('rutaImg').value.trim();
-      if (!imagenFinal) {
-        alerta.style.display = 'block';
-        alerta.className = 'mensaje error';
-        alerta.textContent = 'Subí una foto desde tu dispositivo o escribí la ruta de la imagen.';
-        return;
-      }
-
-      const payload = {
-        password,
-        categoriaId: document.getElementById('catNuevo').value,
-        nombre: document.getElementById('nombreNuevo').value.trim(),
-        descripcion: document.getElementById('descNuevo').value.trim(),
-        precio: document.getElementById('precioNuevo').value,
-        stock: document.getElementById('stockNuevo').value,
-        nombreVariante: document.getElementById('varianteNuevo').value.trim() || 'Única',
-        imagen: imagenFinal
-      };
-
-      try {
-        const respuesta = await fetch('/api/admin/crear-producto', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        const resultado = await respuesta.json();
-        alerta.style.display = 'block';
-
-        if (respuesta.ok) {
-          alerta.className = 'mensaje exito';
-          alerta.textContent = resultado.mensaje;
-          document.getElementById('formCrear').reset();
-          document.getElementById('previewBox').style.display = 'none';
-          imagenBase64Cargada = '';
-          cargarDatosIniciales();
-        } else {
-          alerta.className = 'mensaje error';
-          alerta.textContent = resultado.error || 'No se pudo crear el producto.';
-        }
-      } catch (err) {
-        alerta.style.display = 'block';
-        alerta.className = 'mensaje error';
-        alerta.textContent = 'Error de conexión con el servidor.';
-      }
-    });
-  </script>
-</body>
-</html>`);
-});
-
-// Ruta para listar productos activos con su stock total en el Admin
-app.get('/api/admin/productos', async (req, res) => {
-  try {
-    const [productos] = await poolConexiones.query(
-      `SELECT 
-         p.id, 
-         p.nombre, 
-         p.precio_base,
-         COALESCE(SUM(i.cantidad_disponible - i.cantidad_reservada), 0) AS stock_total
-       FROM productos p
-       LEFT JOIN variantes_producto v ON v.producto_id = p.id
-       LEFT JOIN inventario i ON i.variante_id = v.id
-       WHERE p.activo = 1
-       GROUP BY p.id, p.nombre, p.precio_base
-       ORDER BY p.id ASC`
-    );
-    res.json(productos);
-  } catch (error) {
-    console.error('Error SQL en admin productos:', error);
-    res.status(500).json({
-      error: `${error.code || 'ERROR_BD'}: ${error.sqlMessage || error.message}`
-    });
-  }
-});
-
-// Ruta para actualizar precio (y opcionalmente stock e imagen)
-app.post('/api/admin/actualizar-precio', async (req, res) => {
-  const { password, productoId, precio, stock, imagen } = req.body;
-
-  if (password !== 'patosadmin2026') {
-    return res.status(401).json({ error: 'Contraseña de administración incorrecta.' });
-  }
-
-  const idProd = Number(productoId);
-  const nuevoPrecio = Number(precio);
-
-  if (!Number.isSafeInteger(idProd) || idProd <= 0 || !Number.isFinite(nuevoPrecio) || nuevoPrecio < 0) {
-    return res.status(400).json({ error: 'Datos de producto o precio inválidos.' });
-  }
-
-  try {
-    await poolConexiones.query(`ALTER TABLE productos MODIFY COLUMN imagen LONGTEXT`).catch(() => {});
-
-    let resultado;
-    if (typeof imagen === 'string' && imagen.trim()) {
-      [resultado] = await poolConexiones.query(
-        `UPDATE productos SET precio_base = ?, imagen = ?, actualizado_en = NOW() WHERE id = ?`,
-        [nuevoPrecio, imagen.trim(), idProd]
-      );
-    } else {
-      [resultado] = await poolConexiones.query(
-        `UPDATE productos SET precio_base = ?, actualizado_en = NOW() WHERE id = ?`,
-        [nuevoPrecio, idProd]
-      );
-    }
-
-    if (resultado.affectedRows === 0) {
-      return res.status(404).json({ error: 'No se encontró un producto con ese ID.' });
-    }
-
-    if (stock !== undefined && stock !== null && String(stock).trim() !== '') {
-      const nuevoStock = Math.max(0, parseInt(stock, 10));
-      if (Number.isInteger(nuevoStock)) {
-        await poolConexiones.query(
-          `UPDATE inventario i
-           JOIN variantes_producto v ON v.id = i.variante_id
-           SET i.cantidad_disponible = ?
-           WHERE v.producto_id = ?`,
-          [nuevoStock, idProd]
-        );
-      }
-    }
-
-    res.json({ mensaje: `¡Producto #${idProd} actualizado correctamente!` });
-  } catch (error) {
-    console.error('Error en panel admin:', error);
-    res.status(500).json({
-      error: `Error BD (${error.code || 'SQL'}): ${error.sqlMessage || error.message}`
-    });
-  }
-});
-
-// Ruta para eliminar o dar de baja un producto desde el panel admin
-app.post('/api/admin/eliminar-producto', async (req, res) => {
-  const { password, productoId } = req.body;
-
-  if (password !== 'patosadmin2026') {
-    return res.status(401).json({ error: 'Contraseña de administración incorrecta.' });
-  }
-
-  const idProd = Number(productoId);
-  if (!Number.isSafeInteger(idProd) || idProd <= 0) {
-    return res.status(400).json({ error: 'ID de producto inválido.' });
-  }
-
-  let conexion;
-  try {
-    conexion = await poolConexiones.getConnection();
-    await conexion.beginTransaction();
-
-    await conexion.query(
-      `DELETE i FROM inventario i
-       INNER JOIN variantes_producto v ON v.id = i.variante_id
-       WHERE v.producto_id = ?`,
-      [idProd]
-    );
-    await conexion.query(`DELETE FROM variantes_producto WHERE producto_id = ?`, [idProd]);
-    await conexion.query(`DELETE FROM productos WHERE id = ?`, [idProd]);
-
-    await conexion.commit();
-    res.json({ mensaje: `¡Producto #${idProd} eliminado definitivamente de la tienda!` });
-  } catch (error) {
-    if (conexion) await conexion.rollback().catch(() => {});
-    // Si ya tenía compras asociadas por clave foránea, lo ocultamos (baja lógica)
-    try {
-      await poolConexiones.query(`UPDATE productos SET activo = 0 WHERE id = ?`, [idProd]);
-      await poolConexiones.query(`UPDATE variantes_producto SET activo = 0 WHERE producto_id = ?`, [idProd]);
-      return res.json({ mensaje: `¡Producto #${idProd} retirado del catálogo!` });
-    } catch (err2) {
-      return res.status(500).json({ error: 'No se pudo eliminar el producto.' });
-    }
-  } finally {
-    if (conexion) conexion.release();
-  }
-});
-
-// Ruta para crear un producto completo (Producto + Variante + Stock en Inventario)
-app.post('/api/admin/crear-producto', async (req, res) => {
-  const { password, categoriaId, nombre, descripcion, precio, stock, nombreVariante, imagen } = req.body;
-
-  if (password !== 'patosadmin2026') {
-    return res.status(401).json({ error: 'Contraseña de administración incorrecta.' });
-  }
-
-  const catId = Number(categoriaId) || 1;
-  const precioBase = Number(precio);
-  const stockInicial = Math.max(0, parseInt(stock, 10) || 0);
-  const nombreLimpio = typeof nombre === 'string' ? nombre.trim() : '';
-  const descLimpia = typeof descripcion === 'string' ? descripcion.trim() : '';
-  const varianteLimpia = typeof nombreVariante === 'string' && nombreVariante.trim() ? nombreVariante.trim() : 'Única';
-  const imgLimpia = typeof imagen === 'string' ? imagen.trim() : '';
-
-  if (!nombreLimpio || !descLimpia || !Number.isFinite(precioBase) || precioBase < 0 || !imgLimpia) {
-    return res.status(400).json({ error: 'Completá nombre, descripción, precio válido e imagen.' });
-  }
-
-  let conexion;
-  try {
-    conexion = await poolConexiones.getConnection();
-
-    await conexion.query(`ALTER TABLE productos MODIFY COLUMN imagen LONGTEXT`).catch(() => {});
-
-    await conexion.beginTransaction();
-
-    const [resProd] = await conexion.query(
-      `INSERT INTO productos (categoria_id, nombre, descripcion, precio_base, imagen, activo, creado_en, actualizado_en)
-       VALUES (?, ?, ?, ?, ?, 1, NOW(), NOW())`,
-      [catId, nombreLimpio, descLimpia, precioBase, imgLimpia]
-    );
-
-    const nuevoProductoId = resProd.insertId;
-    const skuGenerado = `PROD-${nuevoProductoId}-${Date.now().toString().slice(-4)}`;
-
-    const [resVar] = await conexion.query(
-      `INSERT INTO variantes_producto (producto_id, sku, nombre_variante, precio_override, activo)
-       VALUES (?, ?, ?, NULL, 1)`,
-      [nuevoProductoId, skuGenerado, varianteLimpia]
-    );
-
-    const nuevaVarianteId = resVar.insertId;
-
-    await conexion.query(
-      `INSERT INTO inventario (variante_id, cantidad_disponible, cantidad_reservada)
-       VALUES (?, ?, 0)`,
-      [nuevaVarianteId, stockInicial]
-    );
-
-    await conexion.commit();
-
-    res.status(201).json({
-      mensaje: `¡Producto "${nombreLimpio}" (#${nuevoProductoId}) creado con éxito con ${stockInicial} unidades de stock!`
-    });
-  } catch (error) {
-    if (conexion) await conexion.rollback().catch(() => {});
-    console.error('Error al crear producto:', error);
-    res.status(500).json({
-      error: `Error BD (${error.code || 'SQL'}): ${error.sqlMessage || error.message}`
-    });
-  } finally {
-    if (conexion) conexion.release();
-  }
-});
-
-// Buscador inteligente de imágenes: sirve fotos subidas a la BD (db-ID.jpg) y archivos de publico/img sin importar mayúsculas/minúsculas
 app.use('/img', async (req, res, next) => {
   const archivoPedido = decodeURIComponent(req.path).replace(/^\/+/, '');
   const archivoMinuscula = archivoPedido.toLowerCase();
 
-  // 1. Si es una imagen subida desde el panel admin guardada en la base de datos (formato: db-15.jpg)
   const matchDb = archivoMinuscula.match(/^db-(\d+)\.jpg$/);
   if (matchDb) {
     try {
@@ -670,36 +292,478 @@ app.use('/img', async (req, res, next) => {
     }
   }
 
-  // 2. Si es un archivo dentro de publico/img (ignorando mayúsculas/minúsculas y extensión .jpg/.png)
-  const carpetasPosibles = [
-    path.join(__dirname, 'publico', 'img'),
-    path.join(__dirname, 'Publico', 'img')
-  ];
+  const carpetaImg = path.join(CARPETA_PUBLICA, 'img');
   const nombreSinExt = archivoMinuscula.replace(/\.(jpg|jpeg|png|webp)$/, '');
 
-  for (const carpeta of carpetasPosibles) {
-    if (fs.existsSync(carpeta)) {
-      try {
-        const archivos = fs.readdirSync(carpeta);
-        const encontrado =
-          archivos.find(a => a.toLowerCase() === archivoMinuscula) ||
-          archivos.find(a => a.toLowerCase().replace(/\.(jpg|jpeg|png|webp)$/, '') === nombreSinExt);
-        if (encontrado) {
-          return res.sendFile(path.join(carpeta, encontrado));
-        }
-      } catch (e) {
-        // Ignorar error de lectura
+  if (fs.existsSync(carpetaImg)) {
+    try {
+      const archivos = fs.readdirSync(carpetaImg);
+      const encontrado =
+        archivos.find(a => a.toLowerCase() === archivoMinuscula) ||
+        archivos.find(a => a.toLowerCase().replace(/\.(jpg|jpeg|png|webp)$/, '') === nombreSinExt);
+      if (encontrado) {
+        return res.sendFile(path.join(carpetaImg, encontrado));
       }
-    }
+    } catch (e) {}
   }
   next();
 });
 
-// Soporta tanto 'Publico' como 'publico' en servidores Linux
-app.use(express.static(path.join(__dirname, 'Publico')));
-app.use(express.static(path.join(__dirname, 'publico')));
+app.use(express.static(CARPETA_PUBLICA));
 
-// ---------- UTILIDADES ----------
+// ---------- RUTAS PROTEGIDAS DEL PANEL INTERNO (CON PERMISOS Y AUDITORÍA) ----------
+
+app.get('/api/admin/sesion', exigirAccesoStaff, (req, res) => {
+  res.json({
+    usuario: req.staffUsuario,
+    permisos: req.staffPermisos
+  });
+});
+
+app.get('/api/admin/productos', exigirAccesoStaff, async (req, res) => {
+  try {
+    const [productos] = await poolConexiones.query(
+      `SELECT 
+         p.id, 
+         p.nombre, 
+         p.precio_base,
+         c.nombre AS categoria,
+         COALESCE(SUM(i.cantidad_disponible - i.cantidad_reservada), 0) AS stock_total
+       FROM productos p
+       LEFT JOIN categorias c ON c.id = p.categoria_id
+       LEFT JOIN variantes_producto v ON v.producto_id = p.id
+       LEFT JOIN inventario i ON i.variante_id = v.id
+       WHERE p.activo = 1
+       GROUP BY p.id, p.nombre, p.precio_base, c.nombre
+       ORDER BY p.id ASC`
+    );
+    res.json(productos);
+  } catch (error) {
+    res.status(500).json({ error: `${error.code || 'ERROR_BD'}: ${error.sqlMessage || error.message}` });
+  }
+});
+
+app.post(
+  '/api/admin/actualizar-precio',
+  exigirAccesoStaff,
+  exigirPermiso('puede_editar_productos'),
+  async (req, res) => {
+    const { productoId, precio, stock, imagen } = req.body;
+    const idProd = Number(productoId);
+    const nuevoPrecio = Number(precio);
+
+    if (!Number.isSafeInteger(idProd) || idProd <= 0 || !Number.isFinite(nuevoPrecio) || nuevoPrecio < 0) {
+      return res.status(400).json({ error: 'Datos de producto o precio inválidos.' });
+    }
+
+    try {
+      await poolConexiones.query(`ALTER TABLE productos MODIFY COLUMN imagen LONGTEXT`).catch(() => {});
+
+      const [previos] = await poolConexiones.query(
+        'SELECT nombre, precio_base FROM productos WHERE id = ?',
+        [idProd]
+      );
+      if (!previos.length) {
+        return res.status(404).json({ error: 'No se encontró un producto con ese ID.' });
+      }
+
+      const cambioImagen = typeof imagen === 'string' && imagen.trim().length > 0;
+      if (cambioImagen) {
+        await poolConexiones.query(
+          `UPDATE productos SET precio_base = ?, imagen = ?, actualizado_en = NOW() WHERE id = ?`,
+          [nuevoPrecio, imagen.trim(), idProd]
+        );
+      } else {
+        await poolConexiones.query(
+          `UPDATE productos SET precio_base = ?, actualizado_en = NOW() WHERE id = ?`,
+          [nuevoPrecio, idProd]
+        );
+      }
+
+      let detalleStock = '';
+      if (stock !== undefined && stock !== null && String(stock).trim() !== '') {
+        const nuevoStock = Math.max(0, parseInt(stock, 10));
+        if (Number.isInteger(nuevoStock)) {
+          await poolConexiones.query(
+            `UPDATE inventario i
+             JOIN variantes_producto v ON v.id = i.variante_id
+             SET i.cantidad_disponible = ?
+             WHERE v.producto_id = ?`,
+            [nuevoStock, idProd]
+          );
+          detalleStock = ` | Stock fijado en ${nuevoStock} u.`;
+        }
+      }
+
+      await registrarAuditoria(
+        req,
+        'EDITAR_PRODUCTO',
+        `Producto #${idProd} (${previos[0].nombre}): precio ${formatoMoneda(previos[0].precio_base)} -> ${formatoMoneda(nuevoPrecio)}${detalleStock}${cambioImagen ? ' | Foto actualizada' : ''}`
+      );
+
+      res.json({ mensaje: `¡Producto #${idProd} actualizado correctamente!` });
+    } catch (error) {
+      res.status(500).json({ error: `Error BD (${error.code || 'SQL'}): ${error.sqlMessage || error.message}` });
+    }
+  }
+);
+
+app.post(
+  '/api/admin/eliminar-producto',
+  exigirAccesoStaff,
+  exigirPermiso('puede_eliminar_productos'),
+  async (req, res) => {
+    const idProd = Number(req.body.productoId);
+    if (!Number.isSafeInteger(idProd) || idProd <= 0) {
+      return res.status(400).json({ error: 'ID de producto inválido.' });
+    }
+
+    const [previos] = await poolConexiones.query('SELECT nombre FROM productos WHERE id = ?', [idProd]);
+    const nombreProd = previos[0]?.nombre || `Producto #${idProd}`;
+
+    let conexion;
+    try {
+      conexion = await poolConexiones.getConnection();
+      await conexion.beginTransaction();
+
+      await conexion.query(
+        `DELETE i FROM inventario i
+         INNER JOIN variantes_producto v ON v.id = i.variante_id
+         WHERE v.producto_id = ?`,
+        [idProd]
+      );
+      await conexion.query(`DELETE FROM variantes_producto WHERE producto_id = ?`, [idProd]);
+      await conexion.query(`DELETE FROM productos WHERE id = ?`, [idProd]);
+
+      await conexion.commit();
+      await registrarAuditoria(req, 'ELIMINAR_PRODUCTO', `Eliminó definitivamente #${idProd} (${nombreProd})`);
+      res.json({ mensaje: `¡Producto #${idProd} eliminado definitivamente de la tienda!` });
+    } catch (error) {
+      if (conexion) await conexion.rollback().catch(() => {});
+      try {
+        await poolConexiones.query(`UPDATE productos SET activo = 0 WHERE id = ?`, [idProd]);
+        await poolConexiones.query(`UPDATE variantes_producto SET activo = 0 WHERE producto_id = ?`, [idProd]);
+        await registrarAuditoria(req, 'ARCHIVAR_PRODUCTO', `Retiró del catálogo #${idProd} (${nombreProd})`);
+        return res.json({ mensaje: `¡Producto #${idProd} retirado del catálogo!` });
+      } catch (err2) {
+        return res.status(500).json({ error: 'No se pudo eliminar el producto.' });
+      }
+    } finally {
+      if (conexion) conexion.release();
+    }
+  }
+);
+
+app.post(
+  '/api/admin/crear-producto',
+  exigirAccesoStaff,
+  exigirPermiso('puede_crear_productos'),
+  async (req, res) => {
+    const { categoriaId, nombre, descripcion, precio, stock, nombreVariante, imagen } = req.body;
+    const catId = Number(categoriaId) || 1;
+    const precioBase = Number(precio);
+    const stockInicial = Math.max(0, parseInt(stock, 10) || 0);
+    const nombreLimpio = typeof nombre === 'string' ? nombre.trim() : '';
+    const descLimpia = typeof descripcion === 'string' ? descripcion.trim() : '';
+    const varianteLimpia = typeof nombreVariante === 'string' && nombreVariante.trim() ? nombreVariante.trim() : 'Única';
+    const imgLimpia = typeof imagen === 'string' ? imagen.trim() : '';
+
+    if (!nombreLimpio || !descLimpia || !Number.isFinite(precioBase) || precioBase < 0 || !imgLimpia) {
+      return res.status(400).json({ error: 'Completá nombre, descripción, precio válido e imagen.' });
+    }
+
+    let conexion;
+    try {
+      conexion = await poolConexiones.getConnection();
+      await conexion.query(`ALTER TABLE productos MODIFY COLUMN imagen LONGTEXT`).catch(() => {});
+      await conexion.beginTransaction();
+
+      const [resProd] = await conexion.query(
+        `INSERT INTO productos (categoria_id, nombre, descripcion, precio_base, imagen, activo, creado_en, actualizado_en)
+         VALUES (?, ?, ?, ?, ?, 1, NOW(), NOW())`,
+        [catId, nombreLimpio, descLimpia, precioBase, imgLimpia]
+      );
+
+      const nuevoProductoId = resProd.insertId;
+      const skuGenerado = `PROD-${nuevoProductoId}-${Date.now().toString().slice(-4)}`;
+
+      const [resVar] = await conexion.query(
+        `INSERT INTO variantes_producto (producto_id, sku, nombre_variante, precio_override, activo)
+         VALUES (?, ?, ?, NULL, 1)`,
+        [nuevoProductoId, skuGenerado, varianteLimpia]
+      );
+
+      await conexion.query(
+        `INSERT INTO inventario (variante_id, cantidad_disponible, cantidad_reservada)
+         VALUES (?, ?, 0)`,
+        [resVar.insertId, stockInicial]
+      );
+
+      await conexion.commit();
+
+      await registrarAuditoria(
+        req,
+        'CREAR_PRODUCTO',
+        `Creó #${nuevoProductoId} "${nombreLimpio}" (${formatoMoneda(precioBase)}, stock: ${stockInicial})`
+      );
+
+      res.status(201).json({
+        mensaje: `¡Producto "${nombreLimpio}" (#${nuevoProductoId}) creado con éxito con ${stockInicial} unidades de stock!`
+      });
+    } catch (error) {
+      if (conexion) await conexion.rollback().catch(() => {});
+      res.status(500).json({ error: `Error BD (${error.code || 'SQL'}): ${error.sqlMessage || error.message}` });
+    } finally {
+      if (conexion) conexion.release();
+    }
+  }
+);
+
+// ---------- PEDIDOS WEB (PANEL INTERNO) ----------
+
+app.get(
+  '/api/admin/pedidos',
+  exigirAccesoStaff,
+  exigirPermiso('puede_ver_pedidos'),
+  async (req, res) => {
+    try {
+      const [pedidos] = await poolConexiones.query(
+        `SELECT id, cliente, email, telefono, entrega, direccion, pago, total, estado, creado_en
+         FROM pedidos_web
+         ORDER BY id DESC
+         LIMIT 50`
+      );
+      res.json(pedidos);
+    } catch (error) {
+      res.status(500).json({ error: 'No se pudieron cargar los pedidos.' });
+    }
+  }
+);
+
+app.patch(
+  '/api/admin/pedidos/:id/estado',
+  exigirAccesoStaff,
+  exigirPermiso('puede_ver_pedidos'),
+  async (req, res) => {
+    const idPedido = Number(req.params.id);
+    const nuevoEstado = String(req.body?.estado || '').trim();
+    const estadosValidos = new Set(['pendiente', 'confirmado', 'preparando', 'enviado', 'entregado', 'cancelado']);
+
+    if (!Number.isSafeInteger(idPedido) || idPedido <= 0 || !estadosValidos.has(nuevoEstado)) {
+      return res.status(400).json({ error: 'Pedido o estado inválido.' });
+    }
+
+    try {
+      const [resUpd] = await poolConexiones.query(
+        'UPDATE pedidos_web SET estado = ? WHERE id = ?',
+        [nuevoEstado, idPedido]
+      );
+      if (!resUpd.affectedRows) {
+        return res.status(404).json({ error: 'Pedido no encontrado.' });
+      }
+
+      await registrarAuditoria(req, 'ESTADO_PEDIDO', `Pedido #${idPedido} cambiado a "${nuevoEstado}"`);
+      res.json({ mensaje: `Estado del pedido #${idPedido} actualizado a "${nuevoEstado}".` });
+    } catch (error) {
+      res.status(500).json({ error: 'No se pudo actualizar el estado del pedido.' });
+    }
+  }
+);
+
+// ---------- GESTIÓN DE EQUIPO, ROLES, PERMISOS GRANULARES Y AUDITORÍA ----------
+
+app.get(
+  '/api/admin/equipo',
+  exigirAccesoStaff,
+  exigirPermiso('puede_gestionar_equipo'),
+  async (req, res) => {
+    try {
+      const [miembros] = await poolConexiones.query(
+        `SELECT
+           u.id,
+           u.nombre,
+           u.apellido,
+           u.email,
+           u.telefono,
+           u.rol,
+           u.activo,
+           COALESCE(p.puede_crear_productos, IF(u.rol = 'admin', 1, 0)) AS puede_crear_productos,
+           COALESCE(p.puede_editar_productos, IF(u.rol = 'admin', 1, 0)) AS puede_editar_productos,
+           COALESCE(p.puede_eliminar_productos, IF(u.rol = 'admin', 1, 0)) AS puede_eliminar_productos,
+           COALESCE(p.puede_ver_pedidos, IF(u.rol = 'admin', 1, 0)) AS puede_ver_pedidos,
+           COALESCE(p.puede_gestionar_equipo, IF(u.rol = 'admin', 1, 0)) AS puede_gestionar_equipo
+         FROM usuarios u
+         LEFT JOIN permisos_staff p ON p.usuario_id = u.id
+         WHERE u.rol <> 'cliente'
+         ORDER BY FIELD(u.rol, 'admin', 'empleado'), u.id ASC`
+      );
+      res.json(miembros);
+    } catch (error) {
+      res.status(500).json({ error: 'No se pudo cargar el listado del equipo.' });
+    }
+  }
+);
+
+app.post(
+  '/api/admin/equipo',
+  exigirAccesoStaff,
+  exigirPermiso('puede_gestionar_equipo'),
+  async (req, res) => {
+    const b = req.body || {};
+    const nombre = typeof b.nombre === 'string' ? capitalizarTexto(b.nombre) : '';
+    const apellido = typeof b.apellido === 'string' ? capitalizarTexto(b.apellido) : '';
+    const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
+    const telefono = typeof b.telefono === 'string' && b.telefono.trim() ? b.telefono.trim() : '1100000000';
+    const rol = b.rol === 'admin' ? 'admin' : 'empleado';
+    const password = typeof b.password === 'string' ? b.password : '';
+
+    if (!nombre || !apellido || !regexEmail.test(email) || password.length < 8) {
+      return res.status(400).json({
+        error: 'Completá nombre, apellido, correo válido y contraseña de al menos 8 caracteres.'
+      });
+    }
+
+    const perms = rol === 'admin'
+      ? { crear: 1, editar: 1, eliminar: 1, pedidos: 1, equipo: 1 }
+      : {
+          crear: b.puede_crear_productos ? 1 : 0,
+          editar: b.puede_editar_productos ? 1 : 0,
+          eliminar: b.puede_eliminar_productos ? 1 : 0,
+          pedidos: b.puede_ver_pedidos ? 1 : 0,
+          equipo: b.puede_gestionar_equipo ? 1 : 0
+        };
+
+    let conexion;
+    try {
+      conexion = await poolConexiones.getConnection();
+      await conexion.beginTransaction();
+
+      const hash = await hashearClave(password);
+      const [ins] = await conexion.query(
+        `INSERT INTO usuarios
+         (email, password_hash, nombre, apellido, telefono, rol, codigo_verificacion, activo, creado_en, actualizado_en)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, 1, NOW(), NOW())`,
+        [email, hash, nombre, apellido, telefono, rol]
+      );
+
+      await conexion.query(
+        `INSERT INTO permisos_staff
+         (usuario_id, puede_crear_productos, puede_editar_productos, puede_eliminar_productos, puede_ver_pedidos, puede_gestionar_equipo)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [ins.insertId, perms.crear, perms.editar, perms.eliminar, perms.pedidos, perms.equipo]
+      );
+
+      await conexion.commit();
+
+      await registrarAuditoria(
+        req,
+        'ALTA_EMPLEADO',
+        `Creó cuenta de ${rol}: ${nombre} ${apellido} (${email})`
+      );
+
+      res.status(201).json({ mensaje: `¡Usuario ${nombre} ${apellido} (${rol}) creado correctamente!` });
+    } catch (error) {
+      if (conexion) await conexion.rollback().catch(() => {});
+      if (error.code === 'ER_DUP_ENTRY') {
+        return res.status(409).json({ error: 'Ese correo ya está registrado en el sistema.' });
+      }
+      res.status(500).json({ error: 'No se pudo crear el integrante del equipo.' });
+    } finally {
+      if (conexion) conexion.release();
+    }
+  }
+);
+
+app.put(
+  '/api/admin/equipo/:id/permisos',
+  exigirAccesoStaff,
+  exigirPermiso('puede_gestionar_equipo'),
+  async (req, res) => {
+    const idTarget = Number(req.params.id);
+    if (!Number.isSafeInteger(idTarget) || idTarget <= 0) {
+      return res.status(400).json({ error: 'ID de usuario inválido.' });
+    }
+
+    const b = req.body || {};
+    const rol = b.rol === 'admin' ? 'admin' : 'empleado';
+    const activo = b.activo === false || b.activo === 0 ? 0 : 1;
+
+    if (idTarget === req.session.usuario_id && (!activo || rol !== 'admin')) {
+      return res.status(400).json({
+        error: 'No podés desactivar tu propia cuenta ni quitarte el rol de administrador.'
+      });
+    }
+
+    const perms = rol === 'admin'
+      ? { crear: 1, editar: 1, eliminar: 1, pedidos: 1, equipo: 1 }
+      : {
+          crear: b.puede_crear_productos ? 1 : 0,
+          editar: b.puede_editar_productos ? 1 : 0,
+          eliminar: b.puede_eliminar_productos ? 1 : 0,
+          pedidos: b.puede_ver_pedidos ? 1 : 0,
+          equipo: b.puede_gestionar_equipo ? 1 : 0
+        };
+
+    try {
+      const [filas] = await poolConexiones.query(
+        'SELECT nombre, apellido, email FROM usuarios WHERE id = ? AND rol <> "cliente"',
+        [idTarget]
+      );
+      if (!filas.length) {
+        return res.status(404).json({ error: 'Integrante no encontrado.' });
+      }
+
+      await poolConexiones.query(
+        'UPDATE usuarios SET rol = ?, activo = ?, actualizado_en = NOW() WHERE id = ?',
+        [rol, activo, idTarget]
+      );
+
+      await poolConexiones.query(
+        `INSERT INTO permisos_staff
+         (usuario_id, puede_crear_productos, puede_editar_productos, puede_eliminar_productos, puede_ver_pedidos, puede_gestionar_equipo)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           puede_crear_productos = VALUES(puede_crear_productos),
+           puede_editar_productos = VALUES(puede_editar_productos),
+           puede_eliminar_productos = VALUES(puede_eliminar_productos),
+           puede_ver_pedidos = VALUES(puede_ver_pedidos),
+           puede_gestionar_equipo = VALUES(puede_gestionar_equipo)`,
+        [idTarget, perms.crear, perms.editar, perms.eliminar, perms.pedidos, perms.equipo]
+      );
+
+      await registrarAuditoria(
+        req,
+        'ACTUALIZAR_PERMISOS',
+        `Actualizó a ${filas[0].nombre} ${filas[0].apellido} (${filas[0].email}) -> rol: ${rol}, activo: ${activo ? 'Sí' : 'No'}`
+      );
+
+      res.json({ mensaje: `Permisos de ${filas[0].nombre} actualizados correctamente.` });
+    } catch (error) {
+      res.status(500).json({ error: 'No se pudieron guardar los permisos.' });
+    }
+  }
+);
+
+app.get(
+  '/api/admin/auditoria',
+  exigirAccesoStaff,
+  exigirPermiso('puede_gestionar_equipo'),
+  async (req, res) => {
+    try {
+      const [logs] = await poolConexiones.query(
+        `SELECT id, usuario_nombre, usuario_email, accion, detalle, creado_en
+         FROM auditoria_admin
+         ORDER BY id DESC
+         LIMIT 100`
+      );
+      res.json(logs);
+    } catch (error) {
+      res.status(500).json({ error: 'No se pudo cargar el registro de auditoría.' });
+    }
+  }
+);
+
+// ---------- UTILIDADES Y ENVÍO DE EMAILS POR GMAIL SCRIPT ----------
 
 async function hashearClave(clave) {
   const sal = crypto.randomBytes(16);
@@ -709,24 +773,15 @@ async function hashearClave(clave) {
 
 async function claveCorrecta(clave, guardado) {
   const [sal, hash] = guardado.split(':');
-  const calculado = await scrypt(
-    clave,
-    Buffer.from(sal, 'hex'),
-    64
-  );
-  return crypto.timingSafeEqual(
-    calculado,
-    Buffer.from(hash, 'hex')
-  );
+  const calculado = await scrypt(clave, Buffer.from(sal, 'hex'), 64);
+  return crypto.timingSafeEqual(calculado, Buffer.from(hash, 'hex'));
 }
 
 function responderError(res, codigo, mensaje) {
   if (res.req.accepts(['html', 'json']) === 'json') {
     return res.status(codigo).json({ error: mensaje });
   }
-  res.status(codigo).send(
-    `${mensaje}. <a href="javascript:history.back()">Volver</a>`
-  );
+  res.status(codigo).send(`${mensaje}. <a href="javascript:history.back()">Volver</a>`);
 }
 
 function iniciarSesion(req, res, usuario) {
@@ -736,7 +791,10 @@ function iniciarSesion(req, res, usuario) {
     }
     req.session.usuario_id = usuario.id;
     req.session.rol = usuario.rol;
-    res.redirect('/index.html');
+    if (usuario.rol && usuario.rol !== 'cliente') {
+      return res.redirect('/admin');
+    }
+    res.redirect('/');
   });
 }
 
@@ -747,9 +805,7 @@ const texto = (valor, maximo) =>
 
 function exigirSesion(req, res, next) {
   if (!req.session.usuario_id) {
-    return res.status(401).json({
-      error: 'Iniciá sesión o registrate para comprar.'
-    });
+    return res.status(401).json({ error: 'Iniciá sesión o registrate para comprar.' });
   }
   next();
 }
@@ -759,10 +815,7 @@ function redondear(n) {
 }
 
 function formatoMoneda(valor) {
-  return Number(valor).toLocaleString('es-AR', {
-    style: 'currency',
-    currency: 'ARS'
-  });
+  return Number(valor).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
 }
 
 function capitalizarTexto(cadena) {
@@ -782,50 +835,18 @@ const regexUbicacion = /^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)[A-Za-zÁÉ
 const regexCP = /^([0-9]{4}|[A-Za-z][0-9]{4}[A-Za-z]{0,3})$/;
 
 const DOMINIOS_BLOQUEADOS = new Set([
-  'web.com',
-  'test.com',
-  'example.com',
-  'ejemplo.com',
-  '123.com',
-  'abc.com',
-  'mail.com',
-  'email.com',
-  'yopmail.com',
-  'tempmail.com',
-  '10minutemail.com',
-  'guerrillamail.com',
-  'mailinator.com',
-  'trashmail.com',
-  'sharklasers.com',
-  'getnada.com',
-  'temp-mail.org'
+  'web.com', 'test.com', 'example.com', 'ejemplo.com', '123.com', 'abc.com',
+  'mail.com', 'email.com', 'yopmail.com', 'tempmail.com', '10minutemail.com',
+  'guerrillamail.com', 'mailinator.com', 'trashmail.com', 'sharklasers.com',
+  'getnada.com', 'temp-mail.org'
 ]);
 
 const PROVINCIAS_VALIDAS = new Set([
-  'Ciudad Autónoma de Buenos Aires',
-  'Buenos Aires',
-  'Catamarca',
-  'Chaco',
-  'Chubut',
-  'Córdoba',
-  'Corrientes',
-  'Entre Ríos',
-  'Formosa',
-  'Jujuy',
-  'La Pampa',
-  'La Rioja',
-  'Mendoza',
-  'Misiones',
-  'Neuquén',
-  'Río Negro',
-  'Salta',
-  'San Juan',
-  'San Luis',
-  'Santa Cruz',
-  'Santa Fe',
-  'Santiago del Estero',
-  'Tierra del Fuego',
-  'Tucumán'
+  'Ciudad Autónoma de Buenos Aires', 'Buenos Aires', 'Catamarca', 'Chaco',
+  'Chubut', 'Córdoba', 'Corrientes', 'Entre Ríos', 'Formosa', 'Jujuy',
+  'La Pampa', 'La Rioja', 'Mendoza', 'Misiones', 'Neuquén', 'Río Negro',
+  'Salta', 'San Juan', 'San Luis', 'Santa Cruz', 'Santa Fe',
+  'Santiago del Estero', 'Tierra del Fuego', 'Tucumán'
 ]);
 
 async function enviarEmailPorGmail({ para, asunto, html }) {
@@ -851,6 +872,7 @@ async function enviarEmailPorGmail({ para, asunto, html }) {
     throw new Error(`Apps Script no envió el correo: ${detalle}`);
   }
 }
+
 async function enviarEmailVerificacion(emailDestino, nombreCliente, codigo) {
   await enviarEmailPorGmail({
     para: emailDestino,
@@ -953,28 +975,18 @@ app.post('/registro', async (req, res) => {
   }
 
   const emailLimpio = texto(b.email, 150) ? b.email.trim().toLowerCase() : '';
+  const dominio = emailLimpio.split('@')[1] || '';
 
-  if (!emailLimpio || !regexEmail.test(emailLimpio)) {
-    return responderError(res, 400, 'Correo electrónico inválido (debe incluir letras antes del @)');
+  if (!emailLimpio || !regexEmail.test(emailLimpio) || DOMINIOS_BLOQUEADOS.has(dominio)) {
+    return responderError(res, 400, 'Ingresá un correo electrónico real y válido');
   }
 
-  if (
-    !texto(b.telefono, 30) ||
-    !regexTelefono.test(b.telefono.trim())
-  ) {
+  if (!texto(b.telefono, 30) || !regexTelefono.test(b.telefono.trim())) {
     return responderError(res, 400, 'Ingresá un teléfono válido (solo números, entre 8 y 15 dígitos)');
   }
 
-  if (
-    typeof b.password !== 'string' ||
-    b.password.length < 8 ||
-    b.password.length > 200
-  ) {
-    return responderError(
-      res,
-      400,
-      'La contraseña debe tener entre 8 y 200 caracteres'
-    );
+  if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 200) {
+    return responderError(res, 400, 'La contraseña debe tener entre 8 y 200 caracteres');
   }
 
   if (b.password !== b.confirmar_password) {
@@ -997,11 +1009,7 @@ app.post('/registro', async (req, res) => {
   }
 
   if (!b.terminos || !b.privacidad) {
-    return responderError(
-      res,
-      400,
-      'Tenés que aceptar los términos y la política de privacidad'
-    );
+    return responderError(res, 400, 'Tenés que aceptar los términos y la política de privacidad');
   }
 
   let conexion;
@@ -1052,7 +1060,7 @@ app.post('/registro', async (req, res) => {
 
     await conexion.commit();
 
-    res.redirect(`/verificar.html?email=${encodeURIComponent(emailLimpio)}`);
+    res.redirect(`/verificar?email=${encodeURIComponent(emailLimpio)}`);
 
   } catch (error) {
     if (conexion) await conexion.rollback().catch(() => {});
@@ -1170,11 +1178,7 @@ app.post('/reenviar-codigo', async (req, res) => {
 app.post('/login', async (req, res) => {
   const { email, password } = req.body;
 
-  if (
-    !texto(email, 150) ||
-    typeof password !== 'string' ||
-    password.length > 200
-  ) {
+  if (!texto(email, 150) || typeof password !== 'string' || password.length > 200) {
     return responderError(res, 400, 'Datos inválidos');
   }
 
@@ -1190,23 +1194,15 @@ app.post('/login', async (req, res) => {
 
     const usuario = filas[0];
 
-    if (
-      !usuario ||
-      !usuario.password_hash ||
-      !(await claveCorrecta(password, usuario.password_hash))
-    ) {
-      return responderError(
-        res,
-        401,
-        'Correo o contraseña incorrectos'
-      );
+    if (!usuario || !usuario.password_hash || !(await claveCorrecta(password, usuario.password_hash))) {
+      return responderError(res, 401, 'Correo o contraseña incorrectos');
     }
 
     if (!usuario.activo) {
       return responderError(
         res,
         403,
-        'Tu cuenta todavía no está verificada. Revisá el código enviado a tu correo en /verificar.html?email=' +
+        'Tu cuenta todavía no está verificada. Revisá el código enviado a tu correo en /verificar?email=' +
           encodeURIComponent(emailLimpio)
       );
     }
@@ -1228,7 +1224,7 @@ app.post('/logout', (req, res) => {
     }
 
     res.clearCookie('connect.sid');
-    res.redirect('/index.html');
+    res.redirect('/');
   });
 });
 
@@ -1329,9 +1325,7 @@ app.get('/api/productos/:id', async (req, res) => {
     );
 
     if (!productos.length) {
-      return res.status(404).json({
-        error: 'Producto no encontrado'
-      });
+      return res.status(404).json({ error: 'Producto no encontrado' });
     }
 
     const [variantes] = await poolConexiones.query(
@@ -1431,9 +1425,7 @@ async function carritoCompleto(req) {
     Number.isInteger(f.cantidad) && f.cantidad > 0
   );
 
-  const subtotal = redondear(
-    items.reduce((s, f) => s + f.subtotal, 0)
-  );
+  const subtotal = redondear(items.reduce((s, f) => s + f.subtotal, 0));
 
   return {
     items,
@@ -1464,230 +1456,140 @@ async function existeVarianteDisponible(id) {
     [id]
   );
 
-  return filas.length
-    ? Math.max(0, Number(filas[0].stock))
-    : null;
+  return filas.length ? Math.max(0, Number(filas[0].stock)) : null;
 }
-
-// ---------- CONSULTAR CARRITO ----------
 
 app.get('/api/carrito', async (req, res) => {
   try {
     res.json(await carritoCompleto(req));
   } catch (error) {
     console.error(error);
-    res.status(500).json({
-      error: 'No se pudo cargar el carrito'
-    });
+    res.status(500).json({ error: 'No se pudo cargar el carrito' });
   }
 });
-
-// ---------- AGREGAR AL CARRITO ----------
 
 app.post('/api/carrito', exigirSesion, async (req, res) => {
   const id = Number(req.body?.variante_id);
   const cantidad = Number(req.body?.cantidad);
 
-  if (
-    !Number.isSafeInteger(id) ||
-    id < 1 ||
-    !cantidadValida(cantidad)
-  ) {
-    return res.status(400).json({
-      error: 'Variante o cantidad inválida'
-    });
+  if (!Number.isSafeInteger(id) || id < 1 || !cantidadValida(cantidad)) {
+    return res.status(400).json({ error: 'Variante o cantidad inválida' });
   }
 
   try {
     const stock = await existeVarianteDisponible(id);
-
     if (stock === null) {
-      return res.status(404).json({
-        error: 'La variante no existe'
-      });
+      return res.status(404).json({ error: 'La variante no existe' });
     }
 
     const carrito = carritoSesion(req);
     const nuevaCantidad = (Number(carrito[id]) || 0) + cantidad;
 
     if (nuevaCantidad > stock) {
-      return res.status(409).json({
-        error: `Stock insuficiente. Disponible: ${stock}`
-      });
+      return res.status(409).json({ error: `Stock insuficiente. Disponible: ${stock}` });
     }
 
     if (nuevaCantidad > 99) {
-      return res.status(400).json({
-        error: 'Máximo 99 unidades por variante'
-      });
+      return res.status(400).json({ error: 'Máximo 99 unidades por variante' });
     }
 
     carrito[id] = nuevaCantidad;
-
     await guardarSesion(req);
     res.json(await carritoCompleto(req));
 
   } catch (error) {
     console.error(error);
-    res.status(500).json({
-      error: 'No se pudo agregar el producto'
-    });
+    res.status(500).json({ error: 'No se pudo agregar el producto' });
   }
 });
-
-// ---------- ACTUALIZAR CANTIDAD ----------
 
 app.patch('/api/carrito/:id', exigirSesion, async (req, res) => {
   const id = Number(req.params.id);
   const cantidad = Number(req.body?.cantidad);
 
-  if (
-    !Number.isSafeInteger(id) ||
-    id < 1 ||
-    !cantidadValida(cantidad)
-  ) {
-    return res.status(400).json({
-      error: 'Cantidad inválida'
-    });
+  if (!Number.isSafeInteger(id) || id < 1 || !cantidadValida(cantidad)) {
+    return res.status(400).json({ error: 'Cantidad inválida' });
   }
 
   try {
     const carrito = carritoSesion(req);
-
     if (!carrito[id]) {
-      return res.status(404).json({
-        error: 'No está en el carrito'
-      });
+      return res.status(404).json({ error: 'No está en el carrito' });
     }
 
     const stock = await existeVarianteDisponible(id);
-
     if (stock === null || cantidad > stock) {
-      return res.status(409).json({
-        error: `Stock insuficiente. Disponible: ${stock ?? 0}`
-      });
+      return res.status(409).json({ error: `Stock insuficiente. Disponible: ${stock ?? 0}` });
     }
 
     carrito[id] = cantidad;
-
     await guardarSesion(req);
     res.json(await carritoCompleto(req));
 
   } catch (error) {
     console.error(error);
-    res.status(500).json({
-      error: 'No se pudo actualizar la cantidad'
-    });
+    res.status(500).json({ error: 'No se pudo actualizar la cantidad' });
   }
 });
 
-// ---------- ELIMINAR PRODUCTO ----------
-
 app.delete('/api/carrito/:id', exigirSesion, async (req, res) => {
   const id = Number(req.params.id);
-
   if (!Number.isSafeInteger(id) || id < 1) {
-    return res.status(400).json({
-      error: 'Variante inválida'
-    });
+    return res.status(400).json({ error: 'Variante inválida' });
   }
 
   try {
     delete carritoSesion(req)[id];
-
     await guardarSesion(req);
     res.json(await carritoCompleto(req));
-
   } catch (error) {
     console.error(error);
-    res.status(500).json({
-      error: 'No se pudo eliminar el producto'
-    });
+    res.status(500).json({ error: 'No se pudo eliminar el producto' });
   }
 });
 
 // ---------- CHECKOUT Y PEDIDOS ----------
 
 const COSTO_ENVIO = 3500;
-
 const valido = (valor, maximo) =>
   typeof valor === 'string' &&
   valor.trim().length > 0 &&
   valor.trim().length <= maximo;
 
-// ---------- RESUMEN DEL CHECKOUT ----------
-
 app.get('/api/checkout/resumen', exigirSesion, async (req, res) => {
   try {
     const carrito = await carritoCompleto(req);
-
     if (!carrito.items.length) {
-      return res.status(400).json({
-        error: 'El carrito está vacío.'
-      });
+      return res.status(400).json({ error: 'El carrito está vacío.' });
     }
 
-    if (
-      carrito.items.some(
-        item => item.cantidad > item.stock
-      )
-    ) {
-      return res.status(409).json({
-        error: 'Uno de los productos no tiene stock suficiente.'
-      });
+    if (carrito.items.some(item => item.cantidad > item.stock)) {
+      return res.status(409).json({ error: 'Uno de los productos no tiene stock suficiente.' });
     }
 
     const entrega = req.query.entrega;
-
     if (!['retiro', 'domicilio'].includes(entrega)) {
-      return res.status(400).json({
-        error: 'Método de entrega inválido.'
-      });
+      return res.status(400).json({ error: 'Método de entrega inválido.' });
     }
 
     const usuarioId = req.session.usuario_id;
-
     const [pedidos] = await poolConexiones.query(
-      `SELECT COUNT(*) AS total
-       FROM pedidos_web
-       WHERE usuario_id = ?`,
+      `SELECT COUNT(*) AS total FROM pedidos_web WHERE usuario_id = ?`,
       [usuarioId]
     );
 
     const primeraCompra = Number(pedidos[0].total) === 0;
-
     const subtotal = redondear(carrito.subtotal);
+    const descuento = primeraCompra ? redondear(subtotal * 0.10) : 0;
+    const envio = entrega === 'domicilio' ? COSTO_ENVIO : 0;
+    const total = redondear(subtotal - descuento + envio);
 
-    const descuento = primeraCompra
-      ? redondear(subtotal * 0.10)
-      : 0;
-
-    const envio = entrega === 'domicilio'
-      ? COSTO_ENVIO
-      : 0;
-
-    const total = redondear(
-      subtotal - descuento + envio
-    );
-
-    res.json({
-      subtotal,
-      primeraCompra,
-      descuento,
-      envio,
-      total
-    });
-
+    res.json({ subtotal, primeraCompra, descuento, envio, total });
   } catch (error) {
     console.error('Error resumen checkout:', error);
-
-    res.status(500).json({
-      error: 'No se pudo calcular el resumen del pedido.'
-    });
+    res.status(500).json({ error: 'No se pudo calcular el resumen del pedido.' });
   }
 });
-
-// ---------- CONFIRMAR PEDIDO Y ENVIAR COMPROBANTE POR EMAIL ----------
 
 app.post('/api/pedidos', exigirSesion, async (req, res) => {
   const b = req.body || {};
@@ -1705,49 +1607,27 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
     });
   }
 
-  if (
-    !['transferencia', 'efectivo'].includes(b.pago) ||
-    !['retiro', 'domicilio'].includes(b.entrega)
-  ) {
-    return res.status(400).json({
-      error: 'Seleccioná un método de pago y de entrega.'
-    });
+  if (!['transferencia', 'efectivo'].includes(b.pago) || !['retiro', 'domicilio'].includes(b.entrega)) {
+    return res.status(400).json({ error: 'Seleccioná un método de pago y de entrega.' });
   }
 
   if (b.pago === 'efectivo' && b.entrega !== 'retiro') {
-    return res.status(400).json({
-      error: 'El pago en efectivo es solo al retirar en el local.'
-    });
+    return res.status(400).json({ error: 'El pago en efectivo es solo al retirar en el local.' });
   }
 
-  if (
-    b.entrega === 'domicilio' &&
-    (!valido(b.direccion, 240) || !regexCalle.test(b.direccion.trim()))
-  ) {
-    return res.status(400).json({
-      error: 'Ingresá una dirección de entrega válida.'
-    });
+  if (b.entrega === 'domicilio' && (!valido(b.direccion, 240) || !regexCalle.test(b.direccion.trim()))) {
+    return res.status(400).json({ error: 'Ingresá una dirección de entrega válida.' });
   }
 
-  if (
-    b.nota != null &&
-    (typeof b.nota !== 'string' || b.nota.length > 500)
-  ) {
-    return res.status(400).json({
-      error: 'Nota demasiado larga.'
-    });
+  if (b.nota != null && (typeof b.nota !== 'string' || b.nota.length > 500)) {
+    return res.status(400).json({ error: 'Nota demasiado larga.' });
   }
 
   const guardado = req.session.carrito || {};
   const ids = Object.keys(guardado).map(Number);
 
-  if (
-    !ids.length ||
-    ids.some(id => !Number.isSafeInteger(id) || id <= 0)
-  ) {
-    return res.status(400).json({
-      error: 'El carrito está vacío o es inválido.'
-    });
+  if (!ids.length || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+    return res.status(400).json({ error: 'El carrito está vacío o es inválido.' });
   }
 
   ids.sort((a, b) => a - b);
@@ -1760,33 +1640,18 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
     await conexion.beginTransaction();
 
     const usuarioId = req.session.usuario_id;
-
-    const [usuarios] = await conexion.query(
-      'SELECT id FROM usuarios WHERE id = ? FOR UPDATE',
-      [usuarioId]
-    );
+    const [usuarios] = await conexion.query('SELECT id FROM usuarios WHERE id = ? FOR UPDATE', [usuarioId]);
 
     if (!usuarios.length) {
-      throw Object.assign(
-        new Error('Usuario no encontrado.'),
-        { http: 401 }
-      );
+      throw Object.assign(new Error('Usuario no encontrado.'), { http: 401 });
     }
 
     const items = [];
 
     for (const id of ids) {
       const cantidad = Number(guardado[id]);
-
-      if (
-        !Number.isInteger(cantidad) ||
-        cantidad < 1 ||
-        cantidad > 99
-      ) {
-        throw Object.assign(
-          new Error('Cantidad inválida en el carrito.'),
-          { http: 400 }
-        );
+      if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 99) {
+        throw Object.assign(new Error('Cantidad inválida en el carrito.'), { http: 400 });
       }
 
       const [filas] = await conexion.query(
@@ -1795,143 +1660,56 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
            v.nombre_variante,
            p.nombre,
            COALESCE(v.precio_override, p.precio_base) AS precio,
-           COALESCE(
-             i.cantidad_disponible - i.cantidad_reservada,
-             0
-           ) AS stock,
+           COALESCE(i.cantidad_disponible - i.cantidad_reservada, 0) AS stock,
            i.variante_id AS tiene_inventario
          FROM variantes_producto v
-         INNER JOIN productos p
-           ON p.id = v.producto_id AND p.activo = 1
-         INNER JOIN categorias c
-           ON c.id = p.categoria_id AND c.activa = 1
-         LEFT JOIN inventario i
-           ON i.variante_id = v.id
+         INNER JOIN productos p ON p.id = v.producto_id AND p.activo = 1
+         INNER JOIN categorias c ON c.id = p.categoria_id AND c.activa = 1
+         LEFT JOIN inventario i ON i.variante_id = v.id
          WHERE v.id = ? AND v.activo = 1
          FOR UPDATE`,
         [id]
       );
 
       const item = filas[0];
-
-      if (
-        !item ||
-        !item.tiene_inventario ||
-        Number(item.stock) < cantidad
-      ) {
-        throw Object.assign(
-          new Error('No hay stock suficiente para una variante del carrito.'),
-          { http: 409 }
-        );
+      if (!item || !item.tiene_inventario || Number(item.stock) < cantidad) {
+        throw Object.assign(new Error('No hay stock suficiente para una variante del carrito.'), { http: 409 });
       }
 
       const precio = Number(item.precio);
-
       if (!Number.isFinite(precio) || precio < 0) {
-        throw Object.assign(
-          new Error('Precio de producto inválido.'),
-          { http: 409 }
-        );
+        throw Object.assign(new Error('Precio de producto inválido.'), { http: 409 });
       }
 
-      items.push({
-        ...item,
-        cantidad,
-        precio,
-        subtotal: redondear(precio * cantidad)
-      });
+      items.push({ ...item, cantidad, precio, subtotal: redondear(precio * cantidad) });
     }
 
-    const subtotal = redondear(
-      items.reduce((s, i) => s + i.subtotal, 0)
-    );
-
-    const [anteriores] = await conexion.query(
-      `SELECT COUNT(*) AS total
-       FROM pedidos_web
-       WHERE usuario_id = ?`,
-      [usuarioId]
-    );
-
-    const primeraCompra =
-      Number(anteriores[0].total) === 0;
-
-    const descuento = primeraCompra
-      ? redondear(subtotal * 0.10)
-      : 0;
-
-    const envio = b.entrega === 'domicilio'
-      ? COSTO_ENVIO
-      : 0;
-
-    const total = redondear(
-      subtotal - descuento + envio
-    );
+    const subtotal = redondear(items.reduce((s, i) => s + i.subtotal, 0));
+    const [anteriores] = await conexion.query(`SELECT COUNT(*) AS total FROM pedidos_web WHERE usuario_id = ?`, [usuarioId]);
+    const primeraCompra = Number(anteriores[0].total) === 0;
+    const descuento = primeraCompra ? redondear(subtotal * 0.10) : 0;
+    const envio = b.entrega === 'domicilio' ? COSTO_ENVIO : 0;
+    const total = redondear(subtotal - descuento + envio);
 
     const token = crypto.randomBytes(32).toString('hex');
     const clienteFormateado = capitalizarTexto(b.cliente);
     const emailLimpio = b.email.trim().toLowerCase();
-    const direccionFormateada =
-      b.entrega === 'domicilio' ? capitalizarTexto(b.direccion) : null;
+    const direccionFormateada = b.entrega === 'domicilio' ? capitalizarTexto(b.direccion) : null;
     const notaLimpia = (b.nota || '').trim() || null;
 
     const [result] = await conexion.query(
       `INSERT INTO pedidos_web
-       (
-         token_acceso,
-         usuario_id,
-         cliente,
-         email,
-         telefono,
-         direccion,
-         nota,
-         pago,
-         entrega,
-         subtotal,
-         descuento,
-         costo_envio,
-         total
-       )
+       (token_acceso, usuario_id, cliente, email, telefono, direccion, nota, pago, entrega, subtotal, descuento, costo_envio, total)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [
-        token,
-        usuarioId,
-        clienteFormateado,
-        emailLimpio,
-        b.telefono.trim(),
-        direccionFormateada,
-        notaLimpia,
-        b.pago,
-        b.entrega,
-        subtotal,
-        descuento,
-        envio,
-        total
-      ]
+      [token, usuarioId, clienteFormateado, emailLimpio, b.telefono.trim(), direccionFormateada, notaLimpia, b.pago, b.entrega, subtotal, descuento, envio, total]
     );
 
     for (const item of items) {
       await conexion.query(
         `INSERT INTO pedido_web_items
-         (
-           pedido_id,
-           variante_id,
-           producto_nombre,
-           variante_nombre,
-           precio_unitario,
-           cantidad,
-           subtotal
-         )
+         (pedido_id, variante_id, producto_nombre, variante_nombre, precio_unitario, cantidad, subtotal)
          VALUES (?,?,?,?,?,?,?)`,
-        [
-          result.insertId,
-          item.variante_id,
-          item.nombre,
-          item.nombre_variante,
-          item.precio,
-          item.cantidad,
-          item.subtotal
-        ]
+        [result.insertId, item.variante_id, item.nombre, item.nombre_variante, item.precio, item.cantidad, item.subtotal]
       );
 
       const [actualizacion] = await conexion.query(
@@ -1939,33 +1717,22 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
          SET cantidad_disponible = cantidad_disponible - ?
          WHERE variante_id = ?
            AND cantidad_disponible - cantidad_reservada >= ?`,
-        [
-          item.cantidad,
-          item.variante_id,
-          item.cantidad
-        ]
+        [item.cantidad, item.variante_id, item.cantidad]
       );
 
       if (actualizacion.affectedRows !== 1) {
-        throw Object.assign(
-          new Error('El stock cambió durante la compra. Reintentá.'),
-          { http: 409 }
-        );
+        throw Object.assign(new Error('El stock cambió durante la compra. Reintentá.'), { http: 409 });
       }
     }
 
     await conexion.commit();
     confirmada = true;
-
     req.session.carrito = {};
 
     try {
       await guardarSesion(req);
     } catch (error) {
-      console.error(
-        'Pedido guardado, pero no se pudo vaciar el carrito:',
-        error
-      );
+      console.error('Pedido guardado, pero no se pudo vaciar el carrito:', error);
     }
 
     enviarComprobantePedido({
@@ -1986,30 +1753,18 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
       console.error('No se pudo enviar el comprobante por email:', err);
     });
 
-    res.status(201).json({
-      numero: result.insertId,
-      token,
-      subtotal,
-      descuento,
-      envio,
-      total
-    });
+    res.status(201).json({ numero: result.insertId, token, subtotal, descuento, envio, total });
 
   } catch (error) {
     if (conexion && !confirmada) {
       await conexion.rollback().catch(() => {});
     }
-
     console.error('Error checkout:', error);
-
     if (!res.headersSent) {
       res.status(error.http || 500).json({
-        error: error.http
-          ? error.message
-          : 'No se pudo registrar el pedido.'
+        error: error.http ? error.message : 'No se pudo registrar el pedido.'
       });
     }
-
   } finally {
     if (conexion) conexion.release();
   }
@@ -2021,120 +1776,36 @@ app.get('/api/pedidos/:numero', async (req, res) => {
   const numero = Number(req.params.numero);
   const token = req.query.token;
 
-  if (
-    !Number.isSafeInteger(numero) ||
-    numero < 1 ||
-    typeof token !== 'string' ||
-    !/^[a-f0-9]{64}$/.test(token)
-  ) {
-    return res.status(400).json({
-      error: 'Datos del pedido inválidos.'
-    });
+  if (!Number.isSafeInteger(numero) || numero < 1 || typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) {
+    return res.status(400).json({ error: 'Datos del pedido inválidos.' });
   }
 
   try {
     const [filas] = await poolConexiones.query(
-      `SELECT
-         id AS numero,
-         cliente,
-         email,
-         telefono,
-         direccion,
-         nota,
-         pago,
-         entrega,
-         subtotal,
-         descuento,
-         costo_envio AS envio,
-         total,
-         estado
+      `SELECT id AS numero, cliente, email, telefono, direccion, nota, pago, entrega, subtotal, descuento, costo_envio AS envio, total, estado
        FROM pedidos_web
        WHERE id = ? AND token_acceso = ?`,
       [numero, token]
     );
 
     if (!filas.length) {
-      return res.status(404).json({
-        error: 'Pedido no encontrado.'
-      });
+      return res.status(404).json({ error: 'Pedido no encontrado.' });
     }
 
     const [items] = await poolConexiones.query(
-      `SELECT
-         producto_nombre AS nombre,
-         variante_nombre AS variante,
-         cantidad,
-         precio_unitario AS precio,
-         subtotal
+      `SELECT producto_nombre AS nombre, variante_nombre AS variante, cantidad, precio_unitario AS precio, subtotal
        FROM pedido_web_items
        WHERE pedido_id = ?
        ORDER BY id`,
       [numero]
     );
 
-    res.json({
-      ...filas[0],
-      items
-    });
+    res.json({ ...filas[0], items });
 
   } catch (error) {
     console.error(error);
-    res.status(500).json({
-      error: 'No se pudo consultar el pedido.'
-    });
+    res.status(500).json({ error: 'No se pudo consultar el pedido.' });
   }
-});
-
-// ---------- BLOQUEO DE ACCESO A ADMIN ----------
-// Middleware que bloquea a clientes no logueados o sin permiso de staff
-function exigirAccesoStaff(req, res, next) {
-  // 1. Si no inició sesión en absoluto, lo mandamos al login
-  if (!req.session || !req.session.usuario_id) {
-    // Si pidió datos por fetch (API), devolvemos error 401 JSON
-    if (req.path.startsWith('/api/')) {
-      return res.status(401).json({ error: 'No autenticado. Iniciá sesión.' });
-    }
-    // Si entró por navegador, lo redirigimos a la pantalla de acceso
-    return res.redirect('/acceso-equipo');
-  }
-
-  // 2. Si inició sesión, pero es un 'cliente' común, le prohibimos la entrada (Error 403)
-  if (req.session.rol === 'cliente') {
-    if (req.path.startsWith('/api/')) {
-      return res.status(403).json({ error: 'Acceso denegado: zona exclusiva del equipo.' });
-    }
-    return res.status(403).send(`
-      <div style="font-family:sans-serif;text-align:center;margin-top:60px;">
-        <h1 style="color:#b42318;">403 - Acceso Restringido</h1>
-        <p>Esta sección es exclusiva para personal autorizado de Los Patos.</p>
-        <a href="/catalogo">Volver a la tienda</a>
-      </div>
-    `);
-  }
-
-  // 3. Si es 'admin' o 'empleado', lo dejamos pasar
-  next();
-}
-
-// ---------- URLs LIMPIAS ----------
-
-// 1. Ruta limpia y protegida para el panel interno (solo empleados y admin)
-app.get('/admin', exigirAccesoStaff, (req, res) => {
-  // Acá servimos el HTML del panel interno (o res.sendFile desde una carpeta privada 'vistas/')
-  res.sendFile(path.join(__dirname, 'privado', 'admin.html'));
-});
-
-// 2. Bloqueamos explícitamente intentos viejos de entrar a /admin o /admin.html
-app.get(['/admin', '/admin.html'], (req, res) => {
-  res.redirect('/admin');
-});
-
-// 3. URLs limpias para toda la tienda (ej: /catalogo en vez de /catalogo.html)
-const paginasPublicas = ['index', 'catalogo', 'producto', 'carrito', 'checkout', 'login', 'registro', 'verificar', 'confirmacion'];
-paginasPublicas.forEach((pagina) => {
-  app.get(`/${pagina}`, (req, res) => {
-    res.sendFile(path.join(__dirname, 'publico', `${pagina}.html`));
-  });
 });
 
 // ---------- INICIAR SERVIDOR ----------
@@ -2143,4 +1814,3 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Servidor corriendo en http://localhost:${PORT}`);
 });
-
