@@ -369,3 +369,29 @@ footer {
   transform: translateY(-1px);
 }
 
+.btn-gestion-interna {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #1f3b2c;
+  color: #ffffff !important;
+  padding: 8px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid #162b20;
+  margin-right: 8px;
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.1s ease;
+}
+
+.btn-gestion-interna:hover {
+  background-color: #162b20;
+  transform: translateY(-1px);
+}
+
+.btn-gestion-interna[hidden] {
+  display: none !important;
+}
+
