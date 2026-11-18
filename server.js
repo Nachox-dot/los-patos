@@ -409,51 +409,84 @@ app.post(
 );
 
 app.post(
-  '/api/admin/eliminar-producto',
+  '/api/admin/equipo',
   exigirAccesoStaff,
-  exigirPermiso('puede_eliminar_productos'),
+  exigirPermiso('puede_gestionar_equipo'),
   async (req, res) => {
-    const idProd = Number(req.body.productoId);
-    if (!Number.isSafeInteger(idProd) || idProd <= 0) {
-      return res.status(400).json({ error: 'ID de producto inválido.' });
+    const b = req.body || {};
+    const nombre = typeof b.nombre === 'string' ? capitalizarTexto(b.nombre) : '';
+    const apellido = typeof b.apellido === 'string' ? capitalizarTexto(b.apellido) : '';
+    const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
+    const telefono = typeof b.telefono === 'string' && b.telefono.trim() ? b.telefono.trim() : '1100000000';
+    const rol = b.rol === 'admin' ? 'admin' : 'empleado';
+    const password = typeof b.password === 'string' ? b.password : '';
+
+    if (!nombre || !apellido || !regexEmail.test(email) || password.length < 8) {
+      return res.status(400).json({
+        error: 'Completá nombre, apellido, correo válido y contraseña de al menos 8 caracteres.'
+      });
     }
 
-    const [previos] = await poolConexiones.query('SELECT nombre FROM productos WHERE id = ?', [idProd]);
-    const nombreProd = previos[0]?.nombre || `Producto #${idProd}`;
+    const perms = rol === 'admin'
+      ? { crear: 1, editar: 1, eliminar: 1, pedidos: 1, equipo: 1 }
+      : {
+          crear: b.puede_crear_productos ? 1 : 0,
+          editar: b.puede_editar_productos ? 1 : 0,
+          eliminar: b.puede_eliminar_productos ? 1 : 0,
+          pedidos: b.puede_ver_pedidos ? 1 : 0,
+          equipo: b.puede_gestionar_equipo ? 1 : 0
+        };
 
     let conexion;
     try {
       conexion = await poolConexiones.getConnection();
+
+      // Asegurar que la columna rol acepte 'empleado' además de 'cliente' y 'admin'
+      await conexion.query(
+        `ALTER TABLE usuarios MODIFY COLUMN rol ENUM('cliente', 'empleado', 'admin') NOT NULL DEFAULT 'cliente'`
+      ).catch(() => {});
+
       await conexion.beginTransaction();
 
-      await conexion.query(
-        `DELETE i FROM inventario i
-         INNER JOIN variantes_producto v ON v.id = i.variante_id
-         WHERE v.producto_id = ?`,
-        [idProd]
+      const hash = await hashearClave(password);
+      const [ins] = await conexion.query(
+        `INSERT INTO usuarios
+         (email, password_hash, nombre, apellido, telefono, rol, codigo_verificacion, activo, creado_en, actualizado_en)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, 1, NOW(), NOW())`,
+        [email, hash, nombre, apellido, telefono, rol]
       );
-      await conexion.query(`DELETE FROM variantes_producto WHERE producto_id = ?`, [idProd]);
-      await conexion.query(`DELETE FROM productos WHERE id = ?`, [idProd]);
+
+      await conexion.query(
+        `INSERT INTO permisos_staff
+         (usuario_id, puede_crear_productos, puede_editar_productos, puede_eliminar_productos, puede_ver_pedidos, puede_gestionar_equipo)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [ins.insertId, perms.crear, perms.editar, perms.eliminar, perms.pedidos, perms.equipo]
+      );
 
       await conexion.commit();
-      await registrarAuditoria(req, 'ELIMINAR_PRODUCTO', `Eliminó definitivamente #${idProd} (${nombreProd})`);
-      res.json({ mensaje: `¡Producto #${idProd} eliminado definitivamente de la tienda!` });
+
+      await registrarAuditoria(
+        req,
+        'ALTA_EMPLEADO',
+        `Creó cuenta de ${rol}: ${nombre} ${apellido} (${email})`
+      );
+
+      res.status(201).json({ mensaje: `¡Usuario ${nombre} ${apellido} (${rol}) creado correctamente!` });
     } catch (error) {
       if (conexion) await conexion.rollback().catch(() => {});
-      try {
-        await poolConexiones.query(`UPDATE productos SET activo = 0 WHERE id = ?`, [idProd]);
-        await poolConexiones.query(`UPDATE variantes_producto SET activo = 0 WHERE producto_id = ?`, [idProd]);
-        await registrarAuditoria(req, 'ARCHIVAR_PRODUCTO', `Retiró del catálogo #${idProd} (${nombreProd})`);
-        return res.json({ mensaje: `¡Producto #${idProd} retirado del catálogo!` });
-      } catch (err2) {
-        return res.status(500).json({ error: 'No se pudo eliminar el producto.' });
+      console.error('Error creando integrante del equipo:', error);
+
+      if (error.code === 'ER_DUP_ENTRY') {
+        return res.status(409).json({ error: 'Ese correo ya está registrado en el sistema.' });
       }
+      res.status(500).json({
+        error: `No se pudo crear el integrante (${error.code || 'SQL'}: ${error.sqlMessage || error.message})`
+      });
     } finally {
       if (conexion) conexion.release();
     }
   }
 );
-
 app.post(
   '/api/admin/crear-producto',
   exigirAccesoStaff,
