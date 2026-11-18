@@ -421,3 +421,47 @@ a.btn-gestion-interna[hidden] {
   display: none !important;
 }
 
+.campo-password-envoltura {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.campo-password-envoltura input {
+  width: 100%;
+  padding-right: 42px !important;
+}
+
+.btn-ver-password {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent !important;
+  border: none !important;
+  padding: 4px !important;
+  margin: 0 !important;
+  width: auto !important;
+  min-width: 0 !important;
+  height: auto !important;
+  color: #555555;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: none !important;
+  transition: color 0.2s ease;
+}
+
+.btn-ver-password:hover {
+  color: #1f3b2c;
+  background: transparent !important;
+}
+
+.btn-ver-password svg {
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
+
