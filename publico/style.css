@@ -415,12 +415,7 @@ a.btn-gestion-interna {
   transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.1s ease;
 }
 
-header nav a.btn-gestion-interna:hover,
-a.btn-gestion-interna:hover {
-  background-color: #162b20 !important;
-  border-color: #0d1b14 !important;
-  transform: translateY(-1px);
-}
+
 
 a.btn-gestion-interna[hidden] {
   display: none !important;
