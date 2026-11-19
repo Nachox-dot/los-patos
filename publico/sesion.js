@@ -144,7 +144,7 @@ async function comprobarSesion() {
     } else if (btnGestion) {
         btnGestion.hidden = true;
     }
-
+    actualizarAvisoSesionProducto(conSesion);
     await actualizarContador();
 }
 
