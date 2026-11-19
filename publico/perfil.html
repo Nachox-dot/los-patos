@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mi Perfil | Los Patos</title>
+  <style>
+    :root {
+      --verde-oscuro: #1f3b2c;
+      --verde-acento: #22c55e;
+      --gris-fondo: #f3f4f6;
+      --gris-borde: #e5e7eb;
+      --texto-principal: #111827;
+      --texto-secundario: #6b7280;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { background: var(--gris-fondo); color: var(--texto-principal); min-height: 100vh; }
+
+    /* Cabecera superior estilo app */
+    .top-bar {
+      background: var(--verde-oscuro);
+      color: #fff;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .btn-volver {
+      background: transparent;
+      border: none;
+      color: #fff;
+      font-size: 20px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 8px;
+      border-radius: 8px;
+    }
+    .btn-volver:hover { background: rgba(255,255,255,0.12); }
+    .top-bar h1 { font-size: 18px; font-weight: 600; }
+
+    /* Hero de perfil con iniciales */
+    .perfil-hero {
+      background: var(--verde-oscuro);
+      color: #fff;
+      padding: 12px 20px 32px;
+      text-align: center;
+    }
+    .avatar-iniciales {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      background: #ffffff;
+      color: var(--verde-oscuro);
+      font-size: 26px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.18);
+    }
+    .perfil-hero h2 { font-size: 20px; font-weight: 700; }
+    .perfil-hero p { font-size: 14px; color: #d1fae5; margin-top: 4px; }
+
+    .contenedor {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+    .vista { display: none; }
+    .vista.activa { display: block; }
+
+    /* Tarjetas de lista */
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+    .item-menu {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--gris-borde);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .item-menu:last-child { border-bottom: none; }
+    .item-menu:hover { background: #f9fafb; }
+    .item-izq { display: flex; align-items: center; gap: 14px; }
+    .icono-box {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: #ecfdf5;
+      color: var(--verde-oscuro);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+    .item-titulo { font-size: 15px; font-weight: 600; color: var(--texto-principal); }
+    .item-sub { font-size: 13px; color: var(--texto-secundario); margin-top: 2px; }
+    .item-der { display: flex; align-items: center; gap: 10px; color: var(--texto-secundario); }
+    .check-verde {
+      width: 20px; height: 20px; border-radius: 50%;
+      background: #16a34a; color: #fff; font-size: 12px;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+
+    .seccion-titulo {
+      font-size: 16px;
+      font-weight: 700;
+      margin: 22px 0 10px;
+      color: var(--texto-principal);
+    }
+    .subtitulo-vista {
+      font-size: 14px;
+      color: var(--texto-secundario);
+      margin-bottom: 18px;
+    }
+
+    /* Botones */
+    .btn-primario {
+      background: var(--verde-oscuro);
+      color: #fff;
+      border: none;
+      padding: 11px 18px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primario:hover { opacity: 0.92; }
+    .btn-link {
+      background: none;
+      border: none;
+      color: #15803d;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      padding: 4px 8px;
+    }
+    .btn-peligro {
+      background: none;
+      border: none;
+      color: #dc2626;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      padding: 4px 8px;
+    }
+
+    /* Tarjetas y Direcciones */
+    .bloque-item {
+      background: #fff;
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 12px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .acciones-item { display: flex; gap: 6px; flex-shrink: 0; }
+
+    /* Modal */
+    .modal-fondo {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.45);
+      z-index: 50;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-fondo.abierto { display: flex; }
+    .modal-caja {
+      background: #fff;
+      border-radius: 14px;
+      width: 100%;
+      max-width: 440px;
+      padding: 22px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+    }
+    .modal-caja h3 { margin-bottom: 14px; font-size: 18px; color: var(--verde-oscuro); }
+    .campo { margin-bottom: 12px; }
+    .campo label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; color: #374151; }
+    .campo input, .campo select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .modal-pie { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+    .btn-secundario {
+      background: #e5e7eb;
+      color: #111827;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .alerta {
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    .alerta.ok { display: block; background: #dcfce7; color: #166534; }
+    .alerta.err { display: block; background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+
+  <header class="top-bar">
+    <button class="btn-volver" id="btnVolver" title="Volver">←</button>
+    <h1 id="tituloSuperior">Mi perfil</h1>
+  </header>
+
+  <!-- Banner de iniciales (solo visible en la vista principal de Mi perfil) -->
+  <section class="perfil-hero" id="heroPerfil">
+    <div class="avatar-iniciales" id="avatarIniciales">--</div>
+    <h2 id="heroNombre">Cargando...</h2>
+    <p id="heroEmail"></p>
+  </section>
+
+  <main class="contenedor">
+    <div id="alertaGlobal" class="alerta"></div>
+
+    <!-- VISTA 0: MENÚ PRINCIPAL DE MI PERFIL -->
+    <section id="vistaInicio" class="vista activa">
+      <div class="card">
+        <div class="item-menu" onclick="abrirVista('vistaInfo')">
+          <div class="item-izq">
+            <div class="icono-box">👤</div>
+            <div>
+              <div class="item-titulo">Información de tu perfil</div>
+              <div class="item-sub">Nombre, apellido, DNI, email y contraseña</div>
+            </div>
+          </div>
+          <div class="item-der">›</div>
+        </div>
+
+        <div class="item-menu" onclick="abrirVista('vistaTarjetas')">
+          <div class="item-izq">
+            <div class="icono-box">💳</div>
+            <div>
+              <div class="item-titulo">Tarjetas</div>
+              <div class="item-sub">Administrá tus tarjetas guardadas</div>
+            </div>
+          </div>
+          <div class="item-der">›</div>
+        </div>
+
+        <div class="item-menu" onclick="abrirVista('vistaDirecciones')">
+          <div class="item-izq">
+            <div class="icono-box">📍</div>
+            <div>
+              <div class="item-titulo">Direcciones</div>
+              <div class="item-sub">Agregá, editá o eliminá tus domicilios de entrega</div>
+            </div>
+          </div>
+          <div class="item-der">›</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VISTA 1: INFORMACIÓN DE TU PERFIL -->
+    <section id="vistaInfo" class="vista">
+      <p class="subtitulo-vista">Podés agregar, modificar o corregir tu información personal y los datos de la cuenta.</p>
+
+      <h3 class="seccion-titulo">Información personal</h3>
+      <div class="card">
+        <div class="item-menu" onclick="abrirModalPersonal()">
+          <div class="item-izq">
+            <div class="icono-box">👤</div>
+            <div>
+              <div class="item-titulo" id="txtNombreCompleto">-</div>
+              <div class="item-sub">Nombre y apellido</div>
+            </div>
+          </div>
+          <div class="item-der"><span class="check-verde">✓</span> ›</div>
+        </div>
+
+        <div class="item-menu" onclick="abrirModalPersonal()">
+          <div class="item-izq">
+            <div class="icono-box">🆔</div>
+            <div>
+              <div class="item-titulo" id="txtDni">Sin cargar</div>
+              <div class="item-sub">Número de DNI</div>
+            </div>
+          </div>
+          <div class="item-der"><span class="check-verde">✓</span> ›</div>
+        </div>
+      </div>
+
+      <h3 class="seccion-titulo">Datos de la cuenta</h3>
+      <div class="card">
+        <div class="item-menu" onclick="abrirModalEmail()">
+          <div class="item-izq">
+            <div class="icono-box">✉</div>
+            <div>
+              <div class="item-titulo" id="txtEmail">-</div>
+              <div class="item-sub">E-mail donde recibís comunicaciones</div>
+            </div>
+          </div>
+          <div class="item-der"><span class="check-verde">✓</span> ›</div>
+        </div>
+
+        <div class="item-menu" onclick="abrirModalPassword()">
+          <div class="item-izq">
+            <div class="icono-box">🔒</div>
+            <div>
+              <div class="item-titulo">••••••••••••</div>
+              <div class="item-sub">Contraseña de acceso</div>
+            </div>
+          </div>
+          <div class="item-der"><span class="check-verde">✓</span> ›</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VISTA 2: TARJETAS -->
+    <section id="vistaTarjetas" class="vista">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 class="seccion-titulo" style="margin:0;">Tus tarjetas</h3>
+        <button class="btn-primario" onclick="abrirModalTarjeta()">+ Agregar tarjeta</button>
+      </div>
+      <div id="listaTarjetas"></div>
+    </section>
+
+    <!-- VISTA 3: DIRECCIONES -->
+    <section id="vistaDirecciones" class="vista">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 class="seccion-titulo" style="margin:0;">Tus direcciones</h3>
+        <button class="btn-primario" onclick="abrirModalDireccion()">+ Agregar dirección</button>
+      </div>
+      <div id="listaDirecciones"></div>
+    </section>
+  </main>
+
+  <!-- MODAL GENÉRICO REUTILIZABLE -->
+  <div class="modal-fondo" id="modalFondo">
+    <div class="modal-caja">
+      <h3 id="modalTitulo">Editar</h3>
+      <form id="modalForm">
+        <div id="modalCampos"></div>
+        <div class="modal-pie">
+          <button type="button" class="btn-secundario" onclick="cerrarModal()">Cancelar</button>
+          <button type="submit" class="btn-primario">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/ojo-clave.js"></script>
+  <script>
+    let estadoPerfil = { usuario: {}, tarjetas: [], direcciones: [] };
+    let vistaActual = 'vistaInicio';
+
+    const titulosVistas = {
+      vistaInicio: 'Mi perfil',
+      vistaInfo: 'Información de tu perfil',
+      vistaTarjetas: 'Tarjetas',
+      vistaDirecciones: 'Direcciones'
+    };
+
+    function abrirVista(idVista) {
+      vistaActual = idVista;
+      document.querySelectorAll('.vista').forEach(v => v.classList.remove('activa'));
+      document.getElementById(idVista).classList.add('activa');
+      document.getElementById('tituloSuperior').textContent = titulosVistas[idVista];
+      document.getElementById('heroPerfil').style.display = idVista === 'vistaInicio' ? 'block' : 'none';
+    }
+
+    document.getElementById('btnVolver').addEventListener('click', () => {
+      if (vistaActual !== 'vistaInicio') {
+        abrirVista('vistaInicio');
+      } else {
+        window.location.href = '/';
+      }
+    });
+
+    function mostrarMensaje(texto, tipo = 'ok') {
+      const el = document.getElementById('alertaGlobal');
+      el.textContent = texto;
+      el.className = 'alerta ' + tipo;
+      setTimeout(() => { el.className = 'alerta'; }, 4000);
+    }
+
+    async function cargarPerfil() {
+      const res = await fetch('/api/perfil');
+      if (!res.ok) { window.location.href = '/login'; return; }
+      estadoPerfil = await res.json();
+      renderizarTodo();
+    }
+
+    function renderizarTodo() {
+      const u = estadoPerfil.usuario;
+      const nombreComp = `${u.nombre || ''} ${u.apellido || ''}`.trim();
+      const iniciales = ((u.nombre?.[0] || '') + (u.apellido?.[0] || '')).toUpperCase() || 'LP';
+
+      document.getElementById('avatarIniciales').textContent = iniciales;
+      document.getElementById('heroNombre').textContent = nombreComp;
+      document.getElementById('heroEmail').textContent = u.email || '';
+
+      document.getElementById('txtNombreCompleto').textContent = nombreComp;
+      document.getElementById('txtDni').textContent = u.dni || 'Sin cargar';
+      document.getElementById('txtEmail').textContent = u.email || '';
+
+      // Render tarjetas
+      const contTarjetas = document.getElementById('listaTarjetas');
+      if (!estadoPerfil.tarjetas.length) {
+        contTarjetas.innerHTML = '<div class="bloque-item"><p style="color:#6b7280;">Todavía no tenés tarjetas guardadas.</p></div>';
+      } else {
+        contTarjetas.innerHTML = estadoPerfil.tarjetas.map(t => `
+          <div class="bloque-item">
+            <div style="display:flex; gap:14px; align-items:center;">
+              <div class="icono-box">💳</div>
+              <div>
+                <div class="item-titulo">Terminada en ${t.ultimos_4}</div>
+                <div class="item-sub">${t.alias_banco} (${t.tipo === 'credito' ? 'Crédito' : 'Débito'})</div>
+                <div class="item-sub">Titular: ${t.titular} · Vencimiento: ${t.vencimiento}</div>
+              </div>
+            </div>
+            <div class="acciones-item">
+              <button class="btn-link" onclick="abrirModalTarjeta(${t.id})">Editar</button>
+              <button class="btn-peligro" onclick="eliminarTarjeta(${t.id})">Eliminar</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      // Render direcciones
+      const contDir = document.getElementById('listaDirecciones');
+      if (!estadoPerfil.direcciones.length) {
+        contDir.innerHTML = '<div class="bloque-item"><p style="color:#6b7280;">Todavía no tenés direcciones guardadas.</p></div>';
+      } else {
+        contDir.innerHTML = estadoPerfil.direcciones.map(d => `
+          <div class="bloque-item">
+            <div>
+              <div class="item-titulo">${d.calle} ${d.numero || ''} ${d.piso_depto ? '(' + d.piso_depto + ')' : ''}</div>
+              <div class="item-sub">Código postal ${d.codigo_postal} - ${d.provincia} - ${d.ciudad}</div>
+              ${d.referencias ? `<div class="item-sub">${d.referencias}</div>` : ''}
+            </div>
+            <div class="acciones-item">
+              <button class="btn-link" onclick="abrirModalDireccion(${d.id})">Editar</button>
+              <button class="btn-peligro" onclick="eliminarDireccion(${d.id})">Eliminar</button>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+
+    function abrirModal(titulo, htmlCampos, onSubmit) {
+      document.getElementById('modalTitulo').textContent = titulo;
+      document.getElementById('modalCampos').innerHTML = htmlCampos;
+      const form = document.getElementById('modalForm');
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        await onSubmit(new FormData(form));
+      };
+      document.getElementById('modalFondo').classList.add('abierto');
+    }
+
+    function cerrarModal() {
+      document.getElementById('modalFondo').classList.remove('abierto');
+    }
+
+    function abrirModalPersonal() {
+      const u = estadoPerfil.usuario;
+      abrirModal('Editar información personal', `
+        <div class="campo"><label>Nombre</label><input name="nombre" value="${u.nombre || ''}" required></div>
+        <div class="campo"><label>Apellido</label><input name="apellido" value="${u.apellido || ''}" required></div>
+        <div class="campo"><label>Número de DNI</label><input name="dni" value="${u.dni || ''}" placeholder="Ej: 48117387"></div>
+      `, async (fd) => {
+        const res = await fetch('/api/perfil/personal', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.fromEntries(fd))
+        });
+        const data = await res.json();
+        if (!res.ok) return alert(data.error);
+        cerrarModal();
+        mostrarMensaje(data.mensaje, 'ok');
+        cargarPerfil();
+      });
+    }
+
+    function abrirModalEmail() {
+      abrirModal('Modificar e-mail', `
+        <div class="campo"><label>Nuevo correo electrónico</label><input type="email" name="email" value="${estadoPerfil.usuario.email || ''}" required></div>
+      `, async (fd) => {
+        const res = await fetch('/api/perfil/email', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.fromEntries(fd))
+        });
+        const data = await res.json();
+        if (!res.ok) return alert(data.error);
+        cerrarModal();
+        mostrarMensaje(data.mensaje, 'ok');
+        cargarPerfil();
+      });
+    }
+
+    function abrirModalPassword() {
+      abrirModal('Cambiar contraseña', `
+        <div class="campo"><label>Contraseña actual</label><input type="password" name="actual" required></div>
+        <div class="campo"><label>Nueva contraseña (mínimo 8 caracteres)</label><input type="password" name="nueva" minlength="8" required></div>
+      `, async (fd) => {
+        const res = await fetch('/api/perfil/password', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.fromEntries(fd))
+        });
+        const data = await res.json();
+        if (!res.ok) return alert(data.error);
+        cerrarModal();
+        mostrarMensaje(data.mensaje, 'ok');
+      });
+      if (window.activarOjos) window.activarOjos();
+    }
+
+    function abrirModalTarjeta(id = null) {
+      const t = id ? estadoPerfil.tarjetas.find(x => x.id === id) : null;
+      abrirModal(t ? 'Editar tarjeta' : 'Agregar tarjeta', `
+        <div class="campo"><label>Banco o billetera (ej. Mercado Pago, Santander)</label><input name="alias_banco" value="${t ? t.alias_banco : ''}" required></div>
+        ${!t ? `<div class="campo"><label>Número de tarjeta (se guardan solo los últimos 4 dígitos)</label><input name="numero" maxlength="19" placeholder="XXXX XXXX XXXX 1234" required></div>` : ''}
+        <div class="campo"><label>Nombre del titular</label><input name="titular" value="${t ? t.titular : ''}" required></div>
+        <div class="campo"><label>Vencimiento (MM/AAAA)</label><input name="vencimiento" value="${t ? t.vencimiento : ''}" placeholder="04/2028" required></div>
+        <div class="campo"><label>Tipo</label>
+          <select name="tipo">
+            <option value="debito" ${t && t.tipo === 'debito' ? 'selected' : ''}>Débito</option>
+            <option value="credito" ${t && t.tipo === 'credito' ? 'selected' : ''}>Crédito</option>
+          </select>
+        </div>
+      `, async (fd) => {
+        const url = t ? `/api/perfil/tarjetas/${t.id}` : '/api/perfil/tarjetas';
+        const method = t ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.fromEntries(fd))
+        });
+        const data = await res.json();
+        if (!res.ok) return alert(data.error);
+        cerrarModal();
+        mostrarMensaje(data.mensaje, 'ok');
+        cargarPerfil();
+      });
+    }
+
+    async function eliminarTarjeta(id) {
+      if (!confirm('¿Seguro que querés eliminar esta tarjeta?')) return;
+      const res = await fetch(`/api/perfil/tarjetas/${id}`, { method: 'DELETE' });
+      if (res.ok) { mostrarMensaje('Tarjeta eliminada.', 'ok'); cargarPerfil(); }
+    }
+
+    function abrirModalDireccion(id = null) {
+      const d = id ? estadoPerfil.direcciones.find(x => x.id === id) : null;
+      abrirModal(d ? 'Editar dirección' : 'Agregar dirección', `
+        <div class="campo"><label>Calle</label><input name="calle" value="${d ? d.calle : ''}" required></div>
+        <div class="campo"><label>Altura / Número</label><input name="numero" value="${d ? d.numero : ''}" required></div>
+        <div class="campo"><label>Piso / Depto (opcional)</label><input name="piso_depto" value="${d ? d.piso_depto || '' : ''}"></div>
+        <div class="campo"><label>Ciudad / Barrio</label><input name="ciudad" value="${d ? d.ciudad : ''}" required></div>
+        <div class="campo"><label>Provincia</label><input name="provincia" value="${d ? d.provincia : ''}" required></div>
+        <div class="campo"><label>Código Postal</label><input name="codigo_postal" value="${d ? d.codigo_postal : ''}" required></div>
+        <div class="campo"><label>Tipo o referencias (ej. Domicilio residencial)</label><input name="referencias" value="${d ? d.referencias || '' : ''}"></div>
+      `, async (fd) => {
+        const url = d ? `/api/perfil/direcciones/${d.id}` : '/api/perfil/direcciones';
+        const method = d ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.fromEntries(fd))
+        });
+        const data = await res.json();
+        if (!res.ok) return alert(data.error);
+        cerrarModal();
+        mostrarMensaje(data.mensaje, 'ok');
+        cargarPerfil();
+      });
+    }
+
+    async function eliminarDireccion(id) {
+      if (!confirm('¿Seguro que querés eliminar esta dirección?')) return;
+      const res = await fetch(`/api/perfil/direcciones/${id}`, { method: 'DELETE' });
+      if (res.ok) { mostrarMensaje('Dirección eliminada.', 'ok'); cargarPerfil(); }
+    }
+
+    cargarPerfil();
+  </script>
+</body>
+</html>
