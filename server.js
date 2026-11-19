@@ -1883,7 +1883,7 @@ app.get('/perfil', exigirUsuarioLogueado, (req, res) => {
 // Obtener perfil completo (datos personales, tarjetas y direcciones)
 app.get('/api/perfil', exigirUsuarioLogueado, async (req, res) => {
   try {
-    const uid = req.session.usuarioId;
+    const uid = req.session.usuario_Id;
     const [[usuario]] = await poolConexiones.query(
       'SELECT id, nombre, apellido, dni, email, telefono, rol FROM usuarios WHERE id = ?',
       [uid]
@@ -1906,7 +1906,7 @@ app.get('/api/perfil', exigirUsuarioLogueado, async (req, res) => {
 // Actualizar Información Personal (Nombre, Apellido, DNI)
 app.put('/api/perfil/personal', exigirUsuarioLogueado, async (req, res) => {
   try {
-    const uid = req.session.usuarioId;
+    const uid = req.session.usuario_Id;
     const nombre = (req.body.nombre || '').trim();
     const apellido = (req.body.apellido || '').trim();
     const dni = (req.body.dni || '').replace(/\D/g, '').slice(0, 12);
@@ -1929,7 +1929,7 @@ app.put('/api/perfil/personal', exigirUsuarioLogueado, async (req, res) => {
 // Actualizar Email
 app.put('/api/perfil/email', exigirUsuarioLogueado, async (req, res) => {
   try {
-    const uid = req.session.usuarioId;
+    const uid = req.session.usuario_Id;
     const email = (req.body.email || '').trim().toLowerCase();
     if (!email || !email.includes('@')) {
       return res.status(400).json({ error: 'Ingresá un correo válido.' });
@@ -1950,7 +1950,7 @@ app.put('/api/perfil/email', exigirUsuarioLogueado, async (req, res) => {
 // Cambiar Contraseña
 app.put('/api/perfil/password', exigirUsuarioLogueado, async (req, res) => {
   try {
-    const uid = req.session.usuarioId;
+    const uid = req.session.usuario_Id;
     const { actual, nueva } = req.body;
     if (!actual || !nueva || nueva.length < 8) {
       return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 8 caracteres.' });
@@ -1975,7 +1975,7 @@ app.put('/api/perfil/password', exigirUsuarioLogueado, async (req, res) => {
 // CRUD Tarjetas
 app.post('/api/perfil/tarjetas', exigirUsuarioLogueado, async (req, res) => {
   try {
-    const uid = req.session.usuarioId;
+    const uid = req.session.usuario_Id;
     const alias_banco = (req.body.alias_banco || '').trim();
     const numero = (req.body.numero || '').replace(/\D/g, '');
     const titular = (req.body.titular || '').trim();
@@ -1999,7 +1999,7 @@ app.post('/api/perfil/tarjetas', exigirUsuarioLogueado, async (req, res) => {
 
 app.put('/api/perfil/tarjetas/:id', exigirUsuarioLogueado, async (req, res) => {
   try {
-    const uid = req.session.usuarioId;
+    const uid = req.session.usuario_Id;
     const alias_banco = (req.body.alias_banco || '').trim();
     const titular = (req.body.titular || '').trim();
     const vencimiento = (req.body.vencimiento || '').trim();
@@ -2023,7 +2023,7 @@ app.delete('/api/perfil/tarjetas/:id', exigirUsuarioLogueado, async (req, res) =
   try {
     await poolConexiones.query(
       'DELETE FROM tarjetas_usuario WHERE id = ? AND usuario_id = ?',
-      [req.params.id, req.session.usuarioId]
+      [req.params.id, req.session.usuario_Id]
     );
     res.json({ mensaje: 'Tarjeta eliminada.' });
   } catch (error) {
@@ -2034,7 +2034,7 @@ app.delete('/api/perfil/tarjetas/:id', exigirUsuarioLogueado, async (req, res) =
 // CRUD Direcciones
 app.post('/api/perfil/direcciones', exigirUsuarioLogueado, async (req, res) => {
   try {
-    const uid = req.session.usuarioId;
+    const uid = req.session.usuario_Id;
     const b = req.body;
     if (!b.calle || !b.ciudad || !b.provincia || !b.codigo_postal) {
       return res.status(400).json({ error: 'Completá calle, ciudad, provincia y código postal.' });
@@ -2053,7 +2053,7 @@ app.post('/api/perfil/direcciones', exigirUsuarioLogueado, async (req, res) => {
 
 app.put('/api/perfil/direcciones/:id', exigirUsuarioLogueado, async (req, res) => {
   try {
-    const uid = req.session.usuarioId;
+    const uid = req.session.usuario_Id;
     const b = req.body;
     await poolConexiones.query(
       `UPDATE direcciones
@@ -2071,7 +2071,7 @@ app.delete('/api/perfil/direcciones/:id', exigirUsuarioLogueado, async (req, res
   try {
     await poolConexiones.query(
       'DELETE FROM direcciones WHERE id = ? AND usuario_id = ?',
-      [req.params.id, req.session.usuarioId]
+      [req.params.id, req.session.usuario_Id]
     );
     res.json({ mensaje: 'Dirección eliminada.' });
   } catch (error) {
