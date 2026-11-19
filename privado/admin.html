@@ -414,34 +414,45 @@
   }
 
   async function iniciarPanel() {
-    const res = await fetch('/api/admin/sesion');
-    if (!res.ok) {
-      window.location.href = '/login';
-      return;
-    }
-    const data = await res.json();
-    PERMISOS = data.permisos;
+    try {
+      const res = await fetch('/api/admin/sesion', { credentials: 'same-origin' });
+      if (res.status === 401 || res.status === 403) {
+        window.location.href = '/login';
+        return;
+      }
+      if (!res.ok) {
+        const txt = await res.text();
+        mostrarAlerta(`Error del servidor (${res.status}): ${txt}`, true);
+        return;
+      }
 
-    document.getElementById('nombreStaff').textContent = `${data.usuario.nombre} ${data.usuario.apellido}`;
-    document.getElementById('rolStaff').textContent = data.usuario.rol;
+      const data = await res.json();
+      PERMISOS = data.permisos || {};
 
-    if (PERMISOS.puede_crear_productos) {
-      document.getElementById('cardCrearProducto').classList.remove('oculto');
-      cargarCategorias();
-    }
-    if (PERMISOS.puede_ver_pedidos) {
-      document.getElementById('tabBtnPedidos').classList.remove('oculto');
-    }
-    if (PERMISOS.puede_gestionar_equipo) {
-      document.getElementById('tabBtnEquipo').classList.remove('oculto');
-      document.getElementById('tabBtnAuditoria').classList.remove('oculto');
-    }
+      document.getElementById('nombreStaff').textContent = `${data.usuario.nombre} ${data.usuario.apellido}`;
+      document.getElementById('rolStaff').textContent = data.usuario.rol;
 
-    cargarProductos();
+      if (PERMISOS.puede_crear_productos) {
+        document.getElementById('cardCrearProducto').classList.remove('oculto');
+        cargarCategorias();
+      }
+      if (PERMISOS.puede_ver_pedidos) {
+        document.getElementById('tabBtnPedidos').classList.remove('oculto');
+      }
+      if (PERMISOS.puede_gestionar_equipo) {
+        document.getElementById('tabBtnEquipo').classList.remove('oculto');
+        document.getElementById('tabBtnAuditoria').classList.remove('oculto');
+      }
+
+      await cargarProductos();
+    } catch (err) {
+      console.error('Error iniciando panel:', err);
+      mostrarAlerta('Error al cargar el panel: ' + err.message, true);
+    }
   }
 
   async function cargarCategorias() {
-    const res = await fetch('/api/categorias');
+    const res = await fetch('/api/categorias', { credentials: 'same-origin' });
     if (!res.ok) return;
     const cats = await res.json();
     const sel = document.getElementById('nuevoCatId');
@@ -449,10 +460,11 @@
   }
 
   async function cargarProductos() {
-    const res = await fetch('/api/admin/productos');
+    const res = await fetch('/api/admin/productos', { credentials: 'same-origin' });
     const tbody = document.getElementById('tablaProductos');
     if (!res.ok) {
-      tbody.innerHTML = '<tr><td colspan="7">Error cargando productos.</td></tr>';
+      const errData = await res.json().catch(() => ({}));
+      tbody.innerHTML = `<tr><td colspan="7">Error cargando productos: ${errData.error || res.status}</td></tr>`;
       return;
     }
     const lista = await res.json();
@@ -500,6 +512,7 @@
     const res = await fetch('/api/admin/actualizar-precio', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ productoId: id, precio, stock, imagen })
     });
     const data = await res.json();
@@ -513,6 +526,7 @@
     const res = await fetch('/api/admin/eliminar-producto', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ productoId: id })
     });
     const data = await res.json();
@@ -540,6 +554,7 @@
     const res = await fetch('/api/admin/crear-producto', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify(payload)
     });
     const data = await res.json();
@@ -551,7 +566,7 @@
   });
 
   async function cargarPedidos() {
-    const res = await fetch('/api/admin/pedidos');
+    const res = await fetch('/api/admin/pedidos', { credentials: 'same-origin' });
     const tbody = document.getElementById('tablaPedidos');
     if (!res.ok) return;
     const pedidos = await res.json();
@@ -581,6 +596,7 @@
     const res = await fetch(`/api/admin/pedidos/${id}/estado`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ estado })
     });
     const data = await res.json();
@@ -589,7 +605,7 @@
   }
 
   async function cargarEquipo() {
-    const res = await fetch('/api/admin/equipo');
+    const res = await fetch('/api/admin/equipo', { credentials: 'same-origin' });
     const tbody = document.getElementById('tablaEquipo');
     if (!res.ok) return;
     const miembros = await res.json();
@@ -626,6 +642,7 @@
     const res = await fetch(`/api/admin/equipo/${id}/permisos`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify(payload)
     });
     const data = await res.json();
@@ -651,6 +668,7 @@
     const res = await fetch('/api/admin/equipo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify(payload)
     });
     const data = await res.json();
@@ -661,7 +679,7 @@
   });
 
   async function cargarAuditoria() {
-    const res = await fetch('/api/admin/auditoria');
+    const res = await fetch('/api/admin/auditoria', { credentials: 'same-origin' });
     const tbody = document.getElementById('tablaAuditoria');
     if (!res.ok) return;
     const logs = await res.json();
