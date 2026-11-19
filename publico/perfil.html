@@ -434,7 +434,20 @@
       document.getElementById('txtNombreCompleto').textContent = nombreComp;
       document.getElementById('txtDni').textContent = u.dni || 'Sin cargar';
       document.getElementById('txtEmail').textContent = u.email || '';
+      const dirPrincipal = estadoPerfil.direcciones[0];
+      const txtUbi = document.getElementById('txtUbicacionPrincipal');
+      const txtUbiSub = document.getElementById('txtUbicacionSub');
+      const checkUbi = document.getElementById('checkUbicacion');
 
+      if (dirPrincipal) {
+        txtUbi.textContent = `${dirPrincipal.calle} ${dirPrincipal.numero || ''}`.trim();
+        txtUbiSub.textContent = `${dirPrincipal.ciudad}, ${dirPrincipal.provincia} (CP ${dirPrincipal.codigo_postal})`;
+        checkUbi.style.display = 'inline-flex';
+      } else {
+        txtUbi.textContent = 'Sin dirección cargada';
+        txtUbiSub.textContent = 'Tocá para agregar o editar tu ubicación de entrega';
+        checkUbi.style.display = 'none';
+      }
       // Render tarjetas
       const contTarjetas = document.getElementById('listaTarjetas');
       if (!estadoPerfil.tarjetas.length) {
