@@ -253,9 +253,16 @@ app.get('/admin', exigirAccesoStaff, (req, res) => {
 });
 
 app.get('/perfil', exigirUsuarioLogueado, (req, res) => {
+  
   res.sendFile(path.join(CARPETA_PUBLICA, 'perfil.html'));
 });
-
+// Exigir sesión iniciada para entrar a /checkout (y opcionalmente /carrito)
+app.get(['/checkout', '/carrito'], (req, res, next) => {
+  if (!req.session || !req.session.usuario_id) {
+    return res.redirect('/login');
+  }
+  next();
+});
 app.get(/^\/([a-zA-Z0-9_-]+)\.html$/, (req, res, next) => {
   const nombrePagina = req.params[0];
   const archivoFisico = path.join(CARPETA_PUBLICA, `${nombrePagina}.html`);
