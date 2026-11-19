@@ -23,7 +23,51 @@ async function actualizarContador() {
     }
 }
 
+function inyectarEstilosAvatarPerfil() {
+    if (document.getElementById('estilos-avatar-perfil')) return;
+    const estilo = document.createElement('style');
+    estilo.id = 'estilos-avatar-perfil';
+    estilo.textContent = `
+        .btn-avatar-header {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 38px;
+            height: 38px;
+            margin-left: 10px;
+            border-radius: 50%;
+            background-color: #1f3b2c;
+            color: #ffffff !important;
+            border: 2px solid #1f3b2c;
+            font-size: 14px;
+            font-weight: 700;
+            text-decoration: none !important;
+            overflow: hidden;
+            cursor: pointer;
+            flex-shrink: 0;
+            vertical-align: middle;
+            transition: transform 0.15s ease, box-shadow 0.2s ease;
+        }
+        .btn-avatar-header[hidden] {
+            display: none !important;
+        }
+        .btn-avatar-header:hover {
+            transform: scale(1.06);
+            box-shadow: 0 0 0 3px rgba(31, 59, 44, 0.22);
+        }
+        .btn-avatar-header img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+    `;
+    document.head.appendChild(estilo);
+}
+
 async function comprobarSesion() {
+    inyectarEstilosAvatarPerfil();
+
     let conSesion = false;
     let usuario = null;
 
@@ -47,6 +91,41 @@ async function comprobarSesion() {
     if (login) login.hidden = conSesion;
     if (registro) registro.hidden = conSesion;
     if (salir) salir.hidden = !conSesion;
+
+    // Mostrar u ocultar el botón circular de foto de perfil a la derecha del carrito
+    const enlaceCarrito = document.querySelector('a[href="/carrito"], a[href="carrito.html"], .btn-carrito');
+    let btnAvatar = document.getElementById('btn-avatar-perfil');
+
+    if (conSesion && usuario && enlaceCarrito) {
+        if (!btnAvatar) {
+            btnAvatar = document.createElement('a');
+            btnAvatar.id = 'btn-avatar-perfil';
+            btnAvatar.href = '/perfil';
+            btnAvatar.className = 'btn-avatar-header';
+            btnAvatar.title = 'Mi perfil';
+            btnAvatar.setAttribute('aria-label', 'Mi perfil');
+            enlaceCarrito.insertAdjacentElement('afterend', btnAvatar);
+        }
+
+        const iniciales = ((usuario.nombre?.[0] || '') + (usuario.apellido?.[0] || '')).toUpperCase();
+
+        if (usuario.foto_perfil) {
+            btnAvatar.innerHTML = `<img src="${usuario.foto_perfil}" alt="Foto de perfil">`;
+        } else if (iniciales) {
+            btnAvatar.textContent = iniciales;
+        } else {
+            btnAvatar.innerHTML = `
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="12" cy="7" r="4"></circle>
+                </svg>`;
+        }
+
+        btnAvatar.hidden = false;
+    } else if (btnAvatar) {
+        btnAvatar.hidden = true;
+    }
 
     // Mostrar u ocultar el botón "Gestión Interna" junto a Cerrar Sesión
     const esStaff = Boolean(conSesion && usuario && usuario.rol && usuario.rol !== 'cliente');
