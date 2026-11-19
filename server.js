@@ -36,10 +36,13 @@ app.use(session({
   }
 }));
 
-// ---------- INICIALIZACIÓN DE TABLAS DE PERMISOS Y AUDITORÍA ----------
+// ---------- INICIALIZACIÓN DE TABLAS Y COLUMNAS ----------
 
 async function inicializarTablasInternas() {
   try {
+    await poolConexiones.query(`ALTER TABLE usuarios ADD COLUMN dni VARCHAR(20) NULL`).catch(() => {});
+    await poolConexiones.query(`ALTER TABLE usuarios ADD COLUMN foto_perfil LONGTEXT NULL`).catch(() => {});
+
     await poolConexiones.query(`
       CREATE TABLE IF NOT EXISTS permisos_staff (
         usuario_id INT PRIMARY KEY,
@@ -65,7 +68,20 @@ async function inicializarTablasInternas() {
       )
     `);
 
-    // Garantizar permisos completos a los administradores existentes
+    await poolConexiones.query(`
+      CREATE TABLE IF NOT EXISTS tarjetas_usuario (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        usuario_id INT NOT NULL,
+        alias_banco VARCHAR(80) NOT NULL,
+        ultimos_4 VARCHAR(4) NOT NULL,
+        titular VARCHAR(120) NOT NULL,
+        vencimiento VARCHAR(7) NOT NULL,
+        tipo ENUM('credito', 'debito') NOT NULL DEFAULT 'debito',
+        creado_en DATETIME DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT fk_tarjetas_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
+      )
+    `);
+
     await poolConexiones.query(`
       INSERT INTO permisos_staff (
         usuario_id,
@@ -161,7 +177,17 @@ async function registrarAuditoria(req, accion, detalle) {
   }
 }
 
-// ---------- MIDDLEWARE DE SEGURIDAD Y PERMISOS GRANULARES ----------
+// ---------- MIDDLEWARES DE SEGURIDAD Y PERMISOS ----------
+
+function exigirUsuarioLogueado(req, res, next) {
+  if (!req.session || !req.session.usuario_id) {
+    if (req.path.startsWith('/api/')) {
+      return res.status(401).json({ error: 'Debés iniciar sesión.' });
+    }
+    return res.redirect('/login');
+  }
+  next();
+}
 
 async function exigirAccesoStaff(req, res, next) {
   if (!req.session || !req.session.usuario_id) {
@@ -224,6 +250,10 @@ app.get('/admin', exigirAccesoStaff, (req, res) => {
     return res.status(500).send('Falta crear el archivo privado/admin.html en el repositorio.');
   }
   res.sendFile(rutaPrivada);
+});
+
+app.get('/perfil', exigirUsuarioLogueado, (req, res) => {
+  res.sendFile(path.join(CARPETA_PUBLICA, 'perfil.html'));
 });
 
 app.get(/^\/([a-zA-Z0-9_-]+)\.html$/, (req, res, next) => {
@@ -311,7 +341,7 @@ app.use('/img', async (req, res, next) => {
 
 app.use(express.static(CARPETA_PUBLICA));
 
-// ---------- RUTAS PROTEGIDAS DEL PANEL INTERNO (CON PERMISOS Y AUDITORÍA) ----------
+// ---------- RUTAS PROTEGIDAS DEL PANEL INTERNO ----------
 
 app.get('/api/admin/sesion', exigirAccesoStaff, (req, res) => {
   res.json({
@@ -409,85 +439,6 @@ app.post(
 );
 
 app.post(
-  '/api/admin/equipo',
-  exigirAccesoStaff,
-  exigirPermiso('puede_gestionar_equipo'),
-  async (req, res) => {
-    const b = req.body || {};
-    const nombre = typeof b.nombre === 'string' ? capitalizarTexto(b.nombre) : '';
-    const apellido = typeof b.apellido === 'string' ? capitalizarTexto(b.apellido) : '';
-    const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
-    const telefono = typeof b.telefono === 'string' && b.telefono.trim() ? b.telefono.trim() : '1100000000';
-    const rol = b.rol === 'admin' ? 'admin' : 'empleado';
-    const password = typeof b.password === 'string' ? b.password : '';
-
-    if (!nombre || !apellido || !regexEmail.test(email) || password.length < 8) {
-      return res.status(400).json({
-        error: 'Completá nombre, apellido, correo válido y contraseña de al menos 8 caracteres.'
-      });
-    }
-
-    const perms = rol === 'admin'
-      ? { crear: 1, editar: 1, eliminar: 1, pedidos: 1, equipo: 1 }
-      : {
-          crear: b.puede_crear_productos ? 1 : 0,
-          editar: b.puede_editar_productos ? 1 : 0,
-          eliminar: b.puede_eliminar_productos ? 1 : 0,
-          pedidos: b.puede_ver_pedidos ? 1 : 0,
-          equipo: b.puede_gestionar_equipo ? 1 : 0
-        };
-
-    let conexion;
-    try {
-      conexion = await poolConexiones.getConnection();
-
-      // Asegurar que la columna rol acepte 'empleado' además de 'cliente' y 'admin'
-      await conexion.query(
-        `ALTER TABLE usuarios MODIFY COLUMN rol ENUM('cliente', 'empleado', 'admin') NOT NULL DEFAULT 'cliente'`
-      ).catch(() => {});
-
-      await conexion.beginTransaction();
-
-      const hash = await hashearClave(password);
-      const [ins] = await conexion.query(
-        `INSERT INTO usuarios
-         (email, password_hash, nombre, apellido, telefono, rol, codigo_verificacion, activo, creado_en, actualizado_en)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, 1, NOW(), NOW())`,
-        [email, hash, nombre, apellido, telefono, rol]
-      );
-
-      await conexion.query(
-        `INSERT INTO permisos_staff
-         (usuario_id, puede_crear_productos, puede_editar_productos, puede_eliminar_productos, puede_ver_pedidos, puede_gestionar_equipo)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [ins.insertId, perms.crear, perms.editar, perms.eliminar, perms.pedidos, perms.equipo]
-      );
-
-      await conexion.commit();
-
-      await registrarAuditoria(
-        req,
-        'ALTA_EMPLEADO',
-        `Creó cuenta de ${rol}: ${nombre} ${apellido} (${email})`
-      );
-
-      res.status(201).json({ mensaje: `¡Usuario ${nombre} ${apellido} (${rol}) creado correctamente!` });
-    } catch (error) {
-      if (conexion) await conexion.rollback().catch(() => {});
-      console.error('Error creando integrante del equipo:', error);
-
-      if (error.code === 'ER_DUP_ENTRY') {
-        return res.status(409).json({ error: 'Ese correo ya está registrado en el sistema.' });
-      }
-      res.status(500).json({
-        error: `No se pudo crear el integrante (${error.code || 'SQL'}: ${error.sqlMessage || error.message})`
-      });
-    } finally {
-      if (conexion) conexion.release();
-    }
-  }
-);
-app.post(
   '/api/admin/crear-producto',
   exigirAccesoStaff,
   exigirPermiso('puede_crear_productos'),
@@ -548,6 +499,32 @@ app.post(
       res.status(500).json({ error: `Error BD (${error.code || 'SQL'}): ${error.sqlMessage || error.message}` });
     } finally {
       if (conexion) conexion.release();
+    }
+  }
+);
+
+app.post(
+  '/api/admin/eliminar-producto',
+  exigirAccesoStaff,
+  exigirPermiso('puede_eliminar_productos'),
+  async (req, res) => {
+    const idProd = Number(req.body?.productoId);
+    if (!Number.isSafeInteger(idProd) || idProd <= 0) {
+      return res.status(400).json({ error: 'ID de producto inválido.' });
+    }
+
+    try {
+      const [previos] = await poolConexiones.query('SELECT nombre FROM productos WHERE id = ?', [idProd]);
+      if (!previos.length) {
+        return res.status(404).json({ error: 'Producto no encontrado.' });
+      }
+
+      await poolConexiones.query('UPDATE productos SET activo = 0, actualizado_en = NOW() WHERE id = ?', [idProd]);
+      await registrarAuditoria(req, 'ELIMINAR_PRODUCTO', `Desactivó producto #${idProd} (${previos[0].nombre})`);
+
+      res.json({ mensaje: `Producto #${idProd} eliminado del catálogo.` });
+    } catch (error) {
+      res.status(500).json({ error: 'No se pudo eliminar el producto.' });
     }
   }
 );
@@ -669,6 +646,11 @@ app.post(
     let conexion;
     try {
       conexion = await poolConexiones.getConnection();
+
+      await conexion.query(
+        `ALTER TABLE usuarios MODIFY COLUMN rol ENUM('cliente', 'empleado', 'admin') NOT NULL DEFAULT 'cliente'`
+      ).catch(() => {});
+
       await conexion.beginTransaction();
 
       const hash = await hashearClave(password);
@@ -697,10 +679,14 @@ app.post(
       res.status(201).json({ mensaje: `¡Usuario ${nombre} ${apellido} (${rol}) creado correctamente!` });
     } catch (error) {
       if (conexion) await conexion.rollback().catch(() => {});
+      console.error('Error creando integrante del equipo:', error);
+
       if (error.code === 'ER_DUP_ENTRY') {
         return res.status(409).json({ error: 'Ese correo ya está registrado en el sistema.' });
       }
-      res.status(500).json({ error: 'No se pudo crear el integrante del equipo.' });
+      res.status(500).json({
+        error: `No se pudo crear el integrante (${error.code || 'SQL'}: ${error.sqlMessage || error.message})`
+      });
     } finally {
       if (conexion) conexion.release();
     }
@@ -1270,9 +1256,9 @@ app.get('/api/yo', async (req, res) => {
 
   try {
     const [filas] = await poolConexiones.query(
-  'SELECT id, nombre, apellido, email, rol, foto_perfil FROM usuarios WHERE id = ?',
-  [req.session.usuario_id]
-);
+      'SELECT id, nombre, apellido, email, rol, foto_perfil FROM usuarios WHERE id = ?',
+      [req.session.usuario_id]
+    );
 
     if (!filas.length) {
       return res.status(401).json({ error: 'Usuario no encontrado' });
@@ -1283,6 +1269,244 @@ app.get('/api/yo', async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Error al obtener el usuario' });
+  }
+});
+
+// ---------- MÓDULO DE PERFIL DE USUARIO (/perfil) ----------
+
+app.get('/api/perfil', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuario_id;
+    const [[usuario]] = await poolConexiones.query(
+      'SELECT id, nombre, apellido, dni, email, telefono, rol, foto_perfil FROM usuarios WHERE id = ?',
+      [uid]
+    );
+    const [tarjetas] = await poolConexiones.query(
+      'SELECT id, alias_banco, ultimos_4, titular, vencimiento, tipo FROM tarjetas_usuario WHERE usuario_id = ? ORDER BY id DESC',
+      [uid]
+    );
+    const [direcciones] = await poolConexiones.query(
+      `SELECT id, calle, numero, piso_departamento AS piso_depto, ciudad, provincia, codigo_postal, nombre_referencia AS referencias
+       FROM direcciones
+       WHERE usuario_id = ?
+       ORDER BY id DESC`,
+      [uid]
+    );
+    res.json({ usuario, tarjetas, direcciones });
+  } catch (error) {
+    console.error('Error cargando perfil:', error);
+    res.status(500).json({ error: 'No se pudo cargar la información del perfil.' });
+  }
+});
+
+app.put('/api/perfil/foto', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuario_id;
+    const { foto } = req.body;
+
+    if (foto && (typeof foto !== 'string' || !foto.startsWith('data:image/') || foto.length > 700000)) {
+      return res.status(400).json({ error: 'Formato o tamaño de imagen no válido (máx. 500 KB).' });
+    }
+
+    await poolConexiones.query(
+      'UPDATE usuarios SET foto_perfil = ?, actualizado_en = NOW() WHERE id = ?',
+      [foto || null, uid]
+    );
+    res.json({ mensaje: foto ? 'Foto de perfil actualizada.' : 'Foto eliminada.' });
+  } catch (error) {
+    console.error('Error guardando foto de perfil:', error);
+    res.status(500).json({ error: 'No se pudo actualizar la foto de perfil.' });
+  }
+});
+
+app.put('/api/perfil/personal', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuario_id;
+    const nombre = (req.body.nombre || '').trim();
+    const apellido = (req.body.apellido || '').trim();
+    const dni = (req.body.dni || '').replace(/\D/g, '').slice(0, 12);
+
+    if (!nombre || !apellido) {
+      return res.status(400).json({ error: 'Nombre y apellido son obligatorios.' });
+    }
+
+    await poolConexiones.query(
+      'UPDATE usuarios SET nombre = ?, apellido = ?, dni = ?, actualizado_en = NOW() WHERE id = ?',
+      [nombre, apellido, dni || null, uid]
+    );
+    res.json({ mensaje: 'Información personal actualizada.' });
+  } catch (error) {
+    console.error('Error actualizando datos personales:', error);
+    res.status(500).json({ error: 'No se pudieron guardar los cambios.' });
+  }
+});
+
+app.put('/api/perfil/email', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuario_id;
+    const email = (req.body.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ error: 'Ingresá un correo válido.' });
+    }
+    await poolConexiones.query(
+      'UPDATE usuarios SET email = ?, actualizado_en = NOW() WHERE id = ?',
+      [email, uid]
+    );
+    res.json({ mensaje: 'Email actualizado correctamente.' });
+  } catch (error) {
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: 'Ese correo ya está en uso por otra cuenta.' });
+    }
+    res.status(500).json({ error: 'No se pudo actualizar el email.' });
+  }
+});
+
+app.put('/api/perfil/password', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuario_id;
+    const { actual, nueva } = req.body;
+    if (!actual || !nueva || nueva.length < 8) {
+      return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 8 caracteres.' });
+    }
+    const [[user]] = await poolConexiones.query('SELECT password_hash FROM usuarios WHERE id = ?', [uid]);
+    const valida = await claveCorrecta(actual, user.password_hash);
+    if (!valida) {
+      return res.status(400).json({ error: 'La contraseña actual es incorrecta.' });
+    }
+    const nuevoHash = await hashearClave(nueva);
+    await poolConexiones.query(
+      'UPDATE usuarios SET password_hash = ?, actualizado_en = NOW() WHERE id = ?',
+      [nuevoHash, uid]
+    );
+    res.json({ mensaje: 'Contraseña actualizada correctamente.' });
+  } catch (error) {
+    console.error('Error cambiando clave:', error);
+    res.status(500).json({ error: 'No se pudo cambiar la contraseña.' });
+  }
+});
+
+app.post('/api/perfil/tarjetas', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuario_id;
+    const alias_banco = (req.body.alias_banco || '').trim();
+    const numero = (req.body.numero || '').replace(/\D/g, '');
+    const titular = (req.body.titular || '').trim();
+    const vencimiento = (req.body.vencimiento || '').trim();
+    const tipo = req.body.tipo === 'credito' ? 'credito' : 'debito';
+
+    if (!alias_banco || numero.length < 4 || !titular || !/^\d{2}\/\d{4}$/.test(vencimiento)) {
+      return res.status(400).json({ error: 'Completá banco/nombre, número válido, titular y vencimiento (MM/AAAA).' });
+    }
+
+    const ultimos_4 = numero.slice(-4);
+    await poolConexiones.query(
+      'INSERT INTO tarjetas_usuario (usuario_id, alias_banco, ultimos_4, titular, vencimiento, tipo) VALUES (?, ?, ?, ?, ?, ?)',
+      [uid, alias_banco, ultimos_4, titular, vencimiento, tipo]
+    );
+    res.status(201).json({ mensaje: 'Tarjeta agregada.' });
+  } catch (error) {
+    res.status(500).json({ error: 'No se pudo guardar la tarjeta.' });
+  }
+});
+
+app.put('/api/perfil/tarjetas/:id', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuario_id;
+    const alias_banco = (req.body.alias_banco || '').trim();
+    const titular = (req.body.titular || '').trim();
+    const vencimiento = (req.body.vencimiento || '').trim();
+    const tipo = req.body.tipo === 'credito' ? 'credito' : 'debito';
+
+    if (!alias_banco || !titular || !/^\d{2}\/\d{4}$/.test(vencimiento)) {
+      return res.status(400).json({ error: 'Datos inválidos para editar la tarjeta.' });
+    }
+
+    await poolConexiones.query(
+      'UPDATE tarjetas_usuario SET alias_banco = ?, titular = ?, vencimiento = ?, tipo = ? WHERE id = ? AND usuario_id = ?',
+      [alias_banco, titular, vencimiento, tipo, req.params.id, uid]
+    );
+    res.json({ mensaje: 'Tarjeta actualizada.' });
+  } catch (error) {
+    res.status(500).json({ error: 'No se pudo actualizar la tarjeta.' });
+  }
+});
+
+app.delete('/api/perfil/tarjetas/:id', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    await poolConexiones.query(
+      'DELETE FROM tarjetas_usuario WHERE id = ? AND usuario_id = ?',
+      [req.params.id, req.session.usuario_id]
+    );
+    res.json({ mensaje: 'Tarjeta eliminada.' });
+  } catch (error) {
+    res.status(500).json({ error: 'No se pudo eliminar la tarjeta.' });
+  }
+});
+
+app.post('/api/perfil/direcciones', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuario_id;
+    const b = req.body;
+    if (!b.calle || !b.ciudad || !b.provincia || !b.codigo_postal) {
+      return res.status(400).json({ error: 'Completá calle, ciudad, provincia y código postal.' });
+    }
+    await poolConexiones.query(
+      `INSERT INTO direcciones (usuario_id, nombre_referencia, calle, numero, piso_departamento, ciudad, provincia, codigo_postal, es_predeterminada, creado_en)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NOW())`,
+      [
+        uid,
+        (b.referencias || '').trim() || null,
+        b.calle.trim(),
+        (b.numero || 'S/N').trim(),
+        (b.piso_depto || '').trim() || null,
+        b.ciudad.trim(),
+        b.provincia.trim(),
+        b.codigo_postal.trim().toUpperCase()
+      ]
+    );
+    res.status(201).json({ mensaje: 'Dirección agregada.' });
+  } catch (error) {
+    console.error('Error agregando dirección:', error);
+    res.status(500).json({ error: 'No se pudo guardar la dirección.' });
+  }
+});
+
+app.put('/api/perfil/direcciones/:id', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuario_id;
+    const b = req.body;
+    await poolConexiones.query(
+      `UPDATE direcciones
+       SET nombre_referencia = ?, calle = ?, numero = ?, piso_departamento = ?, ciudad = ?, provincia = ?, codigo_postal = ?
+       WHERE id = ? AND usuario_id = ?`,
+      [
+        (b.referencias || '').trim() || null,
+        b.calle.trim(),
+        (b.numero || 'S/N').trim(),
+        (b.piso_depto || '').trim() || null,
+        b.ciudad.trim(),
+        b.provincia.trim(),
+        b.codigo_postal.trim().toUpperCase(),
+        req.params.id,
+        uid
+      ]
+    );
+    res.json({ mensaje: 'Dirección actualizada.' });
+  } catch (error) {
+    console.error('Error editando dirección:', error);
+    res.status(500).json({ error: 'No se pudo actualizar la dirección.' });
+  }
+});
+
+app.delete('/api/perfil/direcciones/:id', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    await poolConexiones.query(
+      'DELETE FROM direcciones WHERE id = ? AND usuario_id = ?',
+      [req.params.id, req.session.usuario_id]
+    );
+    res.json({ mensaje: 'Dirección eliminada.' });
+  } catch (error) {
+    res.status(500).json({ error: 'No se pudo eliminar la dirección.' });
   }
 });
 
@@ -1840,292 +2064,6 @@ app.get('/api/pedidos/:numero', async (req, res) => {
   }
 });
 
-// ==========================================
-// MÓDULO DE PERFIL DE USUARIO (/perfil)
-// ==========================================
-// ==========================================
-// MÓDULO DE PERFIL DE USUARIO (/perfil)
-// ==========================================
-function exigirUsuarioLogueado(req, res, next) {
-  if (!req.session || !req.session.usuario_id) {
-    if (req.path.startsWith('/api/')) {
-      return res.status(401).json({ error: 'Debés iniciar sesión.' });
-    }
-    return res.redirect('/login');
-  }
-  next();
-}
-
-// Vista limpia /perfil
-app.get('/perfil', exigirUsuarioLogueado, (req, res) => {
-  res.sendFile(path.join(CARPETA_PUBLICA, 'perfil.html'));
-});
-
-// Inicializar columnas dni, foto_perfil y tabla tarjetas_usuario si no existen
-(async () => {
-  try {
-    await poolConexiones.query(`ALTER TABLE usuarios ADD COLUMN dni VARCHAR(20) NULL`).catch(() => {});
-    await poolConexiones.query(`ALTER TABLE usuarios ADD COLUMN foto_perfil LONGTEXT NULL`).catch(() => {});
-    await poolConexiones.query(`
-      CREATE TABLE IF NOT EXISTS tarjetas_usuario (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        usuario_id INT NOT NULL,
-        alias_banco VARCHAR(80) NOT NULL,
-        ultimos_4 VARCHAR(4) NOT NULL,
-        titular VARCHAR(120) NOT NULL,
-        vencimiento VARCHAR(7) NOT NULL,
-        tipo ENUM('credito', 'debito') NOT NULL DEFAULT 'debito',
-        creado_en DATETIME DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
-      )
-    `);
-  } catch (e) {
-    console.error('Error preparando tablas de perfil:', e);
-  }
-})();
-
-// Obtener perfil completo (datos personales, tarjetas y direcciones)
-app.get('/api/perfil', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    const uid = req.session.usuario_id;
-    const [[usuario]] = await poolConexiones.query(
-      'SELECT id, nombre, apellido, dni, email, telefono, rol, foto_perfil FROM usuarios WHERE id = ?',
-      [uid]
-    );
-    const [tarjetas] = await poolConexiones.query(
-      'SELECT id, alias_banco, ultimos_4, titular, vencimiento, tipo FROM tarjetas_usuario WHERE usuario_id = ? ORDER BY id DESC',
-      [uid]
-    );
-    const [direcciones] = await poolConexiones.query(
-      `SELECT id, calle, numero, piso_departamento AS piso_depto, ciudad, provincia, codigo_postal, nombre_referencia AS referencias
-       FROM direcciones
-       WHERE usuario_id = ?
-       ORDER BY id DESC`,
-      [uid]
-    );
-    res.json({ usuario, tarjetas, direcciones });
-  } catch (error) {
-    console.error('Error cargando perfil:', error);
-    res.status(500).json({ error: 'No se pudo cargar la información del perfil.' });
-  }
-});
-
-// Guardar o eliminar foto de perfil
-app.put('/api/perfil/foto', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    const uid = req.session.usuario_id;
-    const { foto } = req.body;
-
-    if (foto && (typeof foto !== 'string' || !foto.startsWith('data:image/') || foto.length > 700000)) {
-      return res.status(400).json({ error: 'Formato o tamaño de imagen no válido (máx. 500 KB).' });
-    }
-
-    await poolConexiones.query(
-      'UPDATE usuarios SET foto_perfil = ?, actualizado_en = NOW() WHERE id = ?',
-      [foto || null, uid]
-    );
-    res.json({ mensaje: foto ? 'Foto de perfil actualizada.' : 'Foto eliminada.' });
-  } catch (error) {
-    console.error('Error guardando foto de perfil:', error);
-    res.status(500).json({ error: 'No se pudo actualizar la foto de perfil.' });
-  }
-});
-
-// Actualizar Información Personal (Nombre, Apellido, DNI)
-app.put('/api/perfil/personal', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    const uid = req.session.usuario_id;
-    const nombre = (req.body.nombre || '').trim();
-    const apellido = (req.body.apellido || '').trim();
-    const dni = (req.body.dni || '').replace(/\D/g, '').slice(0, 12);
-
-    if (!nombre || !apellido) {
-      return res.status(400).json({ error: 'Nombre y apellido son obligatorios.' });
-    }
-
-    await poolConexiones.query(
-      'UPDATE usuarios SET nombre = ?, apellido = ?, dni = ?, actualizado_en = NOW() WHERE id = ?',
-      [nombre, apellido, dni || null, uid]
-    );
-    res.json({ mensaje: 'Información personal actualizada.' });
-  } catch (error) {
-    console.error('Error actualizando datos personales:', error);
-    res.status(500).json({ error: 'No se pudieron guardar los cambios.' });
-  }
-});
-
-// Actualizar Email
-app.put('/api/perfil/email', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    const uid = req.session.usuario_id;
-    const email = (req.body.email || '').trim().toLowerCase();
-    if (!email || !email.includes('@')) {
-      return res.status(400).json({ error: 'Ingresá un correo válido.' });
-    }
-    await poolConexiones.query(
-      'UPDATE usuarios SET email = ?, actualizado_en = NOW() WHERE id = ?',
-      [email, uid]
-    );
-    res.json({ mensaje: 'Email actualizado correctamente.' });
-  } catch (error) {
-    if (error.code === 'ER_DUP_ENTRY') {
-      return res.status(409).json({ error: 'Ese correo ya está en uso por otra cuenta.' });
-    }
-    res.status(500).json({ error: 'No se pudo actualizar el email.' });
-  }
-});
-
-// Cambiar Contraseña
-app.put('/api/perfil/password', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    const uid = req.session.usuario_id;
-    const { actual, nueva } = req.body;
-    if (!actual || !nueva || nueva.length < 8) {
-      return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 8 caracteres.' });
-    }
-    const [[user]] = await poolConexiones.query('SELECT password_hash FROM usuarios WHERE id = ?', [uid]);
-    const valida = await claveCorrecta(actual, user.password_hash);
-    if (!valida) {
-      return res.status(400).json({ error: 'La contraseña actual es incorrecta.' });
-    }
-    const nuevoHash = await hashearClave(nueva);
-    await poolConexiones.query(
-      'UPDATE usuarios SET password_hash = ?, actualizado_en = NOW() WHERE id = ?',
-      [nuevoHash, uid]
-    );
-    res.json({ mensaje: 'Contraseña actualizada correctamente.' });
-  } catch (error) {
-    console.error('Error cambiando clave:', error);
-    res.status(500).json({ error: 'No se pudo cambiar la contraseña.' });
-  }
-});
-
-// CRUD Tarjetas
-app.post('/api/perfil/tarjetas', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    const uid = req.session.usuario_id;
-    const alias_banco = (req.body.alias_banco || '').trim();
-    const numero = (req.body.numero || '').replace(/\D/g, '');
-    const titular = (req.body.titular || '').trim();
-    const vencimiento = (req.body.vencimiento || '').trim();
-    const tipo = req.body.tipo === 'credito' ? 'credito' : 'debito';
-
-    if (!alias_banco || numero.length < 4 || !titular || !/^\d{2}\/\d{4}$/.test(vencimiento)) {
-      return res.status(400).json({ error: 'Completá banco/nombre, número válido, titular y vencimiento (MM/AAAA).' });
-    }
-
-    const ultimos_4 = numero.slice(-4);
-    await poolConexiones.query(
-      'INSERT INTO tarjetas_usuario (usuario_id, alias_banco, ultimos_4, titular, vencimiento, tipo) VALUES (?, ?, ?, ?, ?, ?)',
-      [uid, alias_banco, ultimos_4, titular, vencimiento, tipo]
-    );
-    res.status(201).json({ mensaje: 'Tarjeta agregada.' });
-  } catch (error) {
-    res.status(500).json({ error: 'No se pudo guardar la tarjeta.' });
-  }
-});
-
-app.put('/api/perfil/tarjetas/:id', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    const uid = req.session.usuario_id;
-    const alias_banco = (req.body.alias_banco || '').trim();
-    const titular = (req.body.titular || '').trim();
-    const vencimiento = (req.body.vencimiento || '').trim();
-    const tipo = req.body.tipo === 'credito' ? 'credito' : 'debito';
-
-    if (!alias_banco || !titular || !/^\d{2}\/\d{4}$/.test(vencimiento)) {
-      return res.status(400).json({ error: 'Datos inválidos para editar la tarjeta.' });
-    }
-
-    await poolConexiones.query(
-      'UPDATE tarjetas_usuario SET alias_banco = ?, titular = ?, vencimiento = ?, tipo = ? WHERE id = ? AND usuario_id = ?',
-      [alias_banco, titular, vencimiento, tipo, req.params.id, uid]
-    );
-    res.json({ mensaje: 'Tarjeta actualizada.' });
-  } catch (error) {
-    res.status(500).json({ error: 'No se pudo actualizar la tarjeta.' });
-  }
-});
-
-app.delete('/api/perfil/tarjetas/:id', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    await poolConexiones.query(
-      'DELETE FROM tarjetas_usuario WHERE id = ? AND usuario_id = ?',
-      [req.params.id, req.session.usuario_id]
-    );
-    res.json({ mensaje: 'Tarjeta eliminada.' });
-  } catch (error) {
-    res.status(500).json({ error: 'No se pudo eliminar la tarjeta.' });
-  }
-});
-
-// CRUD Direcciones (usando las columnas reales piso_departamento y nombre_referencia)
-app.post('/api/perfil/direcciones', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    const uid = req.session.usuario_id;
-    const b = req.body;
-    if (!b.calle || !b.ciudad || !b.provincia || !b.codigo_postal) {
-      return res.status(400).json({ error: 'Completá calle, ciudad, provincia y código postal.' });
-    }
-    await poolConexiones.query(
-      `INSERT INTO direcciones (usuario_id, nombre_referencia, calle, numero, piso_departamento, ciudad, provincia, codigo_postal, es_predeterminada, creado_en)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NOW())`,
-      [
-        uid,
-        (b.referencias || '').trim() || null,
-        b.calle.trim(),
-        (b.numero || 'S/N').trim(),
-        (b.piso_depto || '').trim() || null,
-        b.ciudad.trim(),
-        b.provincia.trim(),
-        b.codigo_postal.trim().toUpperCase()
-      ]
-    );
-    res.status(201).json({ mensaje: 'Dirección agregada.' });
-  } catch (error) {
-    console.error('Error agregando dirección:', error);
-    res.status(500).json({ error: 'No se pudo guardar la dirección.' });
-  }
-});
-
-app.put('/api/perfil/direcciones/:id', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    const uid = req.session.usuario_id;
-    const b = req.body;
-    await poolConexiones.query(
-      `UPDATE direcciones
-       SET nombre_referencia = ?, calle = ?, numero = ?, piso_departamento = ?, ciudad = ?, provincia = ?, codigo_postal = ?
-       WHERE id = ? AND usuario_id = ?`,
-      [
-        (b.referencias || '').trim() || null,
-        b.calle.trim(),
-        (b.numero || 'S/N').trim(),
-        (b.piso_depto || '').trim() || null,
-        b.ciudad.trim(),
-        b.provincia.trim(),
-        b.codigo_postal.trim().toUpperCase(),
-        req.params.id,
-        uid
-      ]
-    );
-    res.json({ mensaje: 'Dirección actualizada.' });
-  } catch (error) {
-    console.error('Error editando dirección:', error);
-    res.status(500).json({ error: 'No se pudo actualizar la dirección.' });
-  }
-});
-
-app.delete('/api/perfil/direcciones/:id', exigirUsuarioLogueado, async (req, res) => {
-  try {
-    await poolConexiones.query(
-      'DELETE FROM direcciones WHERE id = ? AND usuario_id = ?',
-      [req.params.id, req.session.usuario_id]
-    );
-    res.json({ mensaje: 'Dirección eliminada.' });
-  } catch (error) {
-    res.status(500).json({ error: 'No se pudo eliminar la dirección.' });
-  }
-});
 // ---------- INICIAR SERVIDOR ----------
 
 const PORT = process.env.PORT || 3000;
