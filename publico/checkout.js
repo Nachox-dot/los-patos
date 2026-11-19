@@ -1,3 +1,10 @@
+(async function verificarSesionCheckout() {
+  const res = await fetch('/api/yo', { credentials: 'same-origin' });
+  if (!res.ok) {
+    window.location.href = '/login';
+  }
+})();
+
 const $ = id => document.getElementById(id);
 
 const peso = n => Number(n).toLocaleString('es-AR', {
