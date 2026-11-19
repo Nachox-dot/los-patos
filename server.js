@@ -1841,6 +1841,246 @@ app.get('/api/pedidos/:numero', async (req, res) => {
   }
 });
 
+// ==========================================
+// MÓDULO DE PERFIL DE USUARIO (/perfil)
+// ==========================================
+function exigirUsuarioLogueado(req, res, next) {
+  if (!req.session || !req.session.usuarioId) {
+    if (req.path.startsWith('/api/')) {
+      return res.status(401).json({ error: 'Debés iniciar sesión.' });
+    }
+    return res.redirect('/login');
+  }
+  next();
+}
+
+// Vista limpia /perfil
+app.get('/perfil', exigirUsuarioLogueado, (req, res) => {
+  res.sendFile(path.join(__dirname, 'publico', 'perfil.html'));
+});
+
+// Inicializar columna dni y tabla tarjetas_usuario si no existen
+(async () => {
+  try {
+    await poolConexiones.query(`ALTER TABLE usuarios ADD COLUMN dni VARCHAR(20) NULL`).catch(() => {});
+    await poolConexiones.query(`
+      CREATE TABLE IF NOT EXISTS tarjetas_usuario (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        usuario_id INT NOT NULL,
+        alias_banco VARCHAR(80) NOT NULL,
+        ultimos_4 VARCHAR(4) NOT NULL,
+        titular VARCHAR(120) NOT NULL,
+        vencimiento VARCHAR(7) NOT NULL,
+        tipo ENUM('credito', 'debito') NOT NULL DEFAULT 'debito',
+        creado_en DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
+      )
+    `);
+  } catch (e) {
+    console.error('Error preparando tablas de perfil:', e);
+  }
+})();
+
+// Obtener perfil completo (datos personales, tarjetas y direcciones)
+app.get('/api/perfil', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuarioId;
+    const [[usuario]] = await poolConexiones.query(
+      'SELECT id, nombre, apellido, dni, email, telefono, rol FROM usuarios WHERE id = ?',
+      [uid]
+    );
+    const [tarjetas] = await poolConexiones.query(
+      'SELECT id, alias_banco, ultimos_4, titular, vencimiento, tipo FROM tarjetas_usuario WHERE usuario_id = ? ORDER BY id DESC',
+      [uid]
+    );
+    const [direcciones] = await poolConexiones.query(
+      'SELECT * FROM direcciones WHERE usuario_id = ? ORDER BY id DESC',
+      [uid]
+    );
+    res.json({ usuario, tarjetas, direcciones });
+  } catch (error) {
+    console.error('Error cargando perfil:', error);
+    res.status(500).json({ error: 'No se pudo cargar la información del perfil.' });
+  }
+});
+
+// Actualizar Información Personal (Nombre, Apellido, DNI)
+app.put('/api/perfil/personal', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuarioId;
+    const nombre = (req.body.nombre || '').trim();
+    const apellido = (req.body.apellido || '').trim();
+    const dni = (req.body.dni || '').replace(/\D/g, '').slice(0, 12);
+
+    if (!nombre || !apellido) {
+      return res.status(400).json({ error: 'Nombre y apellido son obligatorios.' });
+    }
+
+    await poolConexiones.query(
+      'UPDATE usuarios SET nombre = ?, apellido = ?, dni = ?, actualizado_en = NOW() WHERE id = ?',
+      [nombre, apellido, dni || null, uid]
+    );
+    res.json({ mensaje: 'Información personal actualizada.' });
+  } catch (error) {
+    console.error('Error actualizando datos personales:', error);
+    res.status(500).json({ error: 'No se pudieron guardar los cambios.' });
+  }
+});
+
+// Actualizar Email
+app.put('/api/perfil/email', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuarioId;
+    const email = (req.body.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ error: 'Ingresá un correo válido.' });
+    }
+    await poolConexiones.query(
+      'UPDATE usuarios SET email = ?, actualizado_en = NOW() WHERE id = ?',
+      [email, uid]
+    );
+    res.json({ mensaje: 'Email actualizado correctamente.' });
+  } catch (error) {
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: 'Ese correo ya está en uso por otra cuenta.' });
+    }
+    res.status(500).json({ error: 'No se pudo actualizar el email.' });
+  }
+});
+
+// Cambiar Contraseña
+app.put('/api/perfil/password', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuarioId;
+    const { actual, nueva } = req.body;
+    if (!actual || !nueva || nueva.length < 8) {
+      return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 8 caracteres.' });
+    }
+    const [[user]] = await poolConexiones.query('SELECT password_hash FROM usuarios WHERE id = ?', [uid]);
+    const valida = await verificarClave(actual, user.password_hash);
+    if (!valida) {
+      return res.status(400).json({ error: 'La contraseña actual es incorrecta.' });
+    }
+    const nuevoHash = await hashearClave(nueva);
+    await poolConexiones.query(
+      'UPDATE usuarios SET password_hash = ?, actualizado_en = NOW() WHERE id = ?',
+      [nuevoHash, uid]
+    );
+    res.json({ mensaje: 'Contraseña actualizada correctamente.' });
+  } catch (error) {
+    console.error('Error cambiando clave:', error);
+    res.status(500).json({ error: 'No se pudo cambiar la contraseña.' });
+  }
+});
+
+// CRUD Tarjetas
+app.post('/api/perfil/tarjetas', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuarioId;
+    const alias_banco = (req.body.alias_banco || '').trim();
+    const numero = (req.body.numero || '').replace(/\D/g, '');
+    const titular = (req.body.titular || '').trim();
+    const vencimiento = (req.body.vencimiento || '').trim();
+    const tipo = req.body.tipo === 'credito' ? 'credito' : 'debito';
+
+    if (!alias_banco || numero.length < 4 || !titular || !/^\d{2}\/\d{4}$/.test(vencimiento)) {
+      return res.status(400).json({ error: 'Completá banco/nombre, número válido, titular y vencimiento (MM/AAAA).' });
+    }
+
+    const ultimos_4 = numero.slice(-4);
+    await poolConexiones.query(
+      'INSERT INTO tarjetas_usuario (usuario_id, alias_banco, ultimos_4, titular, vencimiento, tipo) VALUES (?, ?, ?, ?, ?, ?)',
+      [uid, alias_banco, ultimos_4, titular, vencimiento, tipo]
+    );
+    res.status(201).json({ mensaje: 'Tarjeta agregada.' });
+  } catch (error) {
+    res.status(500).json({ error: 'No se pudo guardar la tarjeta.' });
+  }
+});
+
+app.put('/api/perfil/tarjetas/:id', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuarioId;
+    const alias_banco = (req.body.alias_banco || '').trim();
+    const titular = (req.body.titular || '').trim();
+    const vencimiento = (req.body.vencimiento || '').trim();
+    const tipo = req.body.tipo === 'credito' ? 'credito' : 'debito';
+
+    if (!alias_banco || !titular || !/^\d{2}\/\d{4}$/.test(vencimiento)) {
+      return res.status(400).json({ error: 'Datos inválidos para editar la tarjeta.' });
+    }
+
+    await poolConexiones.query(
+      'UPDATE tarjetas_usuario SET alias_banco = ?, titular = ?, vencimiento = ?, tipo = ? WHERE id = ? AND usuario_id = ?',
+      [alias_banco, titular, vencimiento, tipo, req.params.id, uid]
+    );
+    res.json({ mensaje: 'Tarjeta actualizada.' });
+  } catch (error) {
+    res.status(500).json({ error: 'No se pudo actualizar la tarjeta.' });
+  }
+});
+
+app.delete('/api/perfil/tarjetas/:id', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    await poolConexiones.query(
+      'DELETE FROM tarjetas_usuario WHERE id = ? AND usuario_id = ?',
+      [req.params.id, req.session.usuarioId]
+    );
+    res.json({ mensaje: 'Tarjeta eliminada.' });
+  } catch (error) {
+    res.status(500).json({ error: 'No se pudo eliminar la tarjeta.' });
+  }
+});
+
+// CRUD Direcciones
+app.post('/api/perfil/direcciones', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuarioId;
+    const b = req.body;
+    if (!b.calle || !b.ciudad || !b.provincia || !b.codigo_postal) {
+      return res.status(400).json({ error: 'Completá calle, ciudad, provincia y código postal.' });
+    }
+    await poolConexiones.query(
+      `INSERT INTO direcciones (usuario_id, calle, numero, piso_depto, ciudad, provincia, codigo_postal, referencias)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [uid, b.calle.trim(), (b.numero || 'S/N').trim(), (b.piso_depto || '').trim(), b.ciudad.trim(), b.provincia.trim(), b.codigo_postal.trim(), (b.referencias || '').trim()]
+    );
+    res.status(201).json({ mensaje: 'Dirección agregada.' });
+  } catch (error) {
+    console.error('Error agregando dirección:', error);
+    res.status(500).json({ error: 'No se pudo guardar la dirección.' });
+  }
+});
+
+app.put('/api/perfil/direcciones/:id', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    const uid = req.session.usuarioId;
+    const b = req.body;
+    await poolConexiones.query(
+      `UPDATE direcciones
+       SET calle = ?, numero = ?, piso_depto = ?, ciudad = ?, provincia = ?, codigo_postal = ?, referencias = ?
+       WHERE id = ? AND usuario_id = ?`,
+      [b.calle.trim(), (b.numero || 'S/N').trim(), (b.piso_depto || '').trim(), b.ciudad.trim(), b.provincia.trim(), b.codigo_postal.trim(), (b.referencias || '').trim(), req.params.id, uid]
+    );
+    res.json({ mensaje: 'Dirección actualizada.' });
+  } catch (error) {
+    res.status(500).json({ error: 'No se pudo actualizar la dirección.' });
+  }
+});
+
+app.delete('/api/perfil/direcciones/:id', exigirUsuarioLogueado, async (req, res) => {
+  try {
+    await poolConexiones.query(
+      'DELETE FROM direcciones WHERE id = ? AND usuario_id = ?',
+      [req.params.id, req.session.usuarioId]
+    );
+    res.json({ mensaje: 'Dirección eliminada.' });
+  } catch (error) {
+    res.status(500).json({ error: 'No se pudo eliminar la dirección.' });
+  }
+});
+
+
 // ---------- INICIAR SERVIDOR ----------
 
 const PORT = process.env.PORT || 3000;
