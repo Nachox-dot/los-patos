@@ -202,3 +202,81 @@ if (document.readyState === 'loading') {
     inicializarBotonesVerClave();
 }
 
+function actualizarAvisoSesionProducto(conSesion) {
+    // 1. Interceptar cualquier intento de agregar al carrito si no tiene sesión
+    if (!window._interceptorCarritoActivo) {
+        window._interceptorCarritoActivo = true;
+        document.addEventListener('click', (e) => {
+            const boton = e.target.closest('button, a');
+            if (!boton) return;
+
+            const textoBtn = (boton.textContent || '').trim().toLowerCase();
+            const esBotonAgregar =
+                boton.id === 'btn-agregar' ||
+                boton.classList.contains('btn-agregar') ||
+                textoBtn.includes('agregar al carrito') ||
+                textoBtn.includes('realizar compra') ||
+                textoBtn.includes('finalizar compra');
+
+            if (esBotonAgregar && window._usuarioLogueado === false) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                alert('Tenés que iniciar sesión o registrarte para agregar productos y realizar pedidos.');
+                window.location.href = '/login';
+            }
+        }, true);
+    }
+
+    window._usuarioLogueado = Boolean(conSesion);
+
+    // 2. Mostrar el banner informativo debajo del breadcrumb / arriba del producto si no hay sesión
+    let cartel = document.getElementById('aviso-sesion-compra');
+    if (conSesion) {
+        if (cartel) cartel.remove();
+        return;
+    }
+
+    const esPaginaProducto = window.location.pathname.includes('producto') || window.location.pathname.includes('carrito');
+    if (!esPaginaProducto) return;
+
+    if (!cartel) {
+        cartel = document.createElement('div');
+        cartel.id = 'aviso-sesion-compra';
+        cartel.style.cssText = `
+            max-width: 1120px;
+            margin: 14px auto;
+            padding: 14px 18px;
+            background: #fef9c3;
+            border: 1px solid #fde047;
+            border-left: 4px solid #1f3b2c;
+            border-radius: 8px;
+            color: #1e2421;
+            font-size: 14px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        `;
+        cartel.innerHTML = `
+            <span>
+                <strong>¿Querés agregar este producto o hacer un pedido?</strong>
+                Necesitás tener una cuenta iniciada para usar el carrito.
+            </span>
+            <div style="display:flex; gap:8px;">
+                <a href="/login" style="padding:7px 14px; background:#1f3b2c; color:#fff; text-decoration:none; border-radius:6px; font-weight:600; font-size:13px;">Iniciar sesión</a>
+                <a href="/registro" style="padding:7px 14px; background:#22c55e; color:#fff; text-decoration:none; border-radius:6px; font-weight:600; font-size:13px;">Registrate</a>
+            </div>
+        `;
+
+        const contenedorDestino =
+            document.querySelector('main') ||
+            document.querySelector('.producto-detalle') ||
+            document.querySelector('.breadcrumb');
+
+        if (contenedorDestino) {
+            contenedorDestino.prepend(cartel);
+        }
+    }
+}
+
