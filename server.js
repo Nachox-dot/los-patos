@@ -1270,10 +1270,9 @@ app.get('/api/yo', async (req, res) => {
 
   try {
     const [filas] = await poolConexiones.query(
-      `SELECT id, email, nombre, apellido, rol
-       FROM usuarios WHERE id = ?`,
-      [req.session.usuario_id]
-    );
+  'SELECT id, nombre, apellido, email, rol, foto_perfil FROM usuarios WHERE id = ?',
+  [req.session.usuario_id]
+);
 
     if (!filas.length) {
       return res.status(401).json({ error: 'Usuario no encontrado' });
