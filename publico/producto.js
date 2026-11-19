@@ -11,6 +11,19 @@ let variantes = [];
 const formato = (valor) => Number(valor).toLocaleString('es-AR', {style:'currency',currency:'ARS'});
 const varianteSeleccionada = () => variantes.find(v => String(v.id) === selector.value);
 
+const res = await fetch('/api/carrito', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  credentials: 'same-origin',
+  body: JSON.stringify({ variante_id, cantidad })
+});
+
+if (res.status === 401) {
+  alert('Tenés que iniciar sesión o registrarte para agregar productos y realizar pedidos.');
+  window.location.href = '/login';
+  return;
+}
+
 function mostrarEstado() {
   const variante = varianteSeleccionada();
   const stock = Math.max(0, Number(variante?.stock) || 0);
