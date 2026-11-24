@@ -60,21 +60,6 @@ function mostrarResumen(datos) {
     $('total').textContent = peso(datos.total);
 }
 
-// Ejemplo al agregar al carrito (en producto.js) o al ir a checkout (en carrito.js):
-const res = await fetch('/api/carrito', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  credentials: 'same-origin',
-  body: JSON.stringify({ variante_id, cantidad })
-});
-
-if (res.status === 401) {
-  alert('Tenés que iniciar sesión o registrarte para agregar productos y realizar pedidos.');
-  window.location.href = '/login';
-  return;
-}
-
-
 // Autocompletar datos del usuario con sesión iniciada
 async function autocompletarCliente() {
     try {
@@ -268,4 +253,3 @@ form.addEventListener('submit', async evento => {
 });
 
 cargar();
-
