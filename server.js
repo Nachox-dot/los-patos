@@ -627,16 +627,15 @@ app.post(
   exigirPermiso('puede_gestionar_equipo'),
   async (req, res) => {
     const b = req.body || {};
-    const nombre = typeof b.nombre === 'string' ? capitalizarTexto(b.nombre) : '';
-    const apellido = typeof b.apellido === 'string' ? capitalizarTexto(b.apellido) : '';
-    const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
-    const telefono = typeof b.telefono === 'string' && b.telefono.trim() ? b.telefono.trim() : '1100000000';
+    const nombre = String(b.nombre || '').trim();
+    const apellido = String(b.apellido || '').trim();
+    const email = String(b.email || '').trim().toLowerCase();
+    const password = String(b.password || '');
     const rol = b.rol === 'admin' ? 'admin' : 'empleado';
-    const password = typeof b.password === 'string' ? b.password : '';
 
-    if (!nombre || !apellido || !regexEmail.test(email) || password.length < 8) {
+    if (!nombre || !apellido || !email || password.length < 8) {
       return res.status(400).json({
-        error: 'Completá nombre, apellido, correo válido y contraseña de al menos 8 caracteres.'
+        error: 'Completá nombre, apellido, correo y una contraseña de al menos 8 caracteres.'
       });
     }
 
@@ -650,52 +649,64 @@ app.post(
           equipo: b.puede_gestionar_equipo ? 1 : 0
         };
 
-    let conexion;
     try {
-      conexion = await poolConexiones.getConnection();
-
-      await conexion.query(
+      await poolConexiones.query(
         `ALTER TABLE usuarios MODIFY COLUMN rol ENUM('cliente', 'empleado', 'admin') NOT NULL DEFAULT 'cliente'`
       ).catch(() => {});
 
-      await conexion.beginTransaction();
-
-      const hash = await hashearClave(password);
-      const [ins] = await conexion.query(
-        `INSERT INTO usuarios
-         (email, password_hash, nombre, apellido, telefono, rol, codigo_verificacion, activo, creado_en, actualizado_en)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, 1, NOW(), NOW())`,
-        [email, hash, nombre, apellido, telefono, rol]
+      const hash = await generarHashClave(password);
+      const [existentes] = await poolConexiones.query(
+        'SELECT id, rol, activo FROM usuarios WHERE email = ? LIMIT 1',
+        [email]
       );
 
-      await conexion.query(
+      let usuarioId;
+      let esReactivacion = false;
+
+      if (existentes.length) {
+        if (existentes[0].rol !== 'cliente' && Number(existentes[0].activo) === 1) {
+          return res.status(409).json({
+            error: 'Ese correo ya pertenece a un integrante activo del equipo.'
+          });
+        }
+        usuarioId = existentes[0].id;
+        esReactivacion = true;
+        await poolConexiones.query(
+          'UPDATE usuarios SET nombre = ?, apellido = ?, password_hash = ?, rol = ?, activo = 1 WHERE id = ?',
+          [nombre, apellido, hash, rol, usuarioId]
+        );
+      } else {
+        const [ins] = await poolConexiones.query(
+          'INSERT INTO usuarios (nombre, apellido, email, password_hash, rol, activo) VALUES (?, ?, ?, ?, ?, 1)',
+          [nombre, apellido, email, hash, rol]
+        );
+        usuarioId = ins.insertId;
+      }
+
+      await poolConexiones.query('DELETE FROM permisos_staff WHERE usuario_id = ?', [usuarioId]);
+      await poolConexiones.query(
         `INSERT INTO permisos_staff
          (usuario_id, puede_crear_productos, puede_editar_productos, puede_eliminar_productos, puede_ver_pedidos, puede_gestionar_equipo)
          VALUES (?, ?, ?, ?, ?, ?)`,
-        [ins.insertId, perms.crear, perms.editar, perms.eliminar, perms.pedidos, perms.equipo]
+        [usuarioId, perms.crear, perms.editar, perms.eliminar, perms.pedidos, perms.equipo]
       );
-
-      await conexion.commit();
 
       await registrarAuditoria(
         req,
-        'ALTA_EMPLEADO',
-        `Creó cuenta de ${rol}: ${nombre} ${apellido} (${email})`
-      );
+        esReactivacion ? 'REACTIVAR_EMPLEADO' : 'ALTA_EMPLEADO',
+        `${esReactivacion ? 'Reincorporó' : 'Creó'} cuenta de ${rol}: ${nombre} ${apellido} (${email})`
+      ).catch(() => {});
 
-      res.status(201).json({ mensaje: `¡Usuario ${nombre} ${apellido} (${rol}) creado correctamente!` });
-    } catch (error) {
-      if (conexion) await conexion.rollback().catch(() => {});
-      console.error('Error creando integrante del equipo:', error);
-
-      if (error.code === 'ER_DUP_ENTRY') {
-        return res.status(409).json({ error: 'Ese correo ya está registrado en el sistema.' });
-      }
-      res.status(500).json({
-        error: `No se pudo crear el integrante (${error.code || 'SQL'}: ${error.sqlMessage || error.message})`
+      res.json({
+        mensaje: esReactivacion
+          ? `Se reincorporó al equipo a ${nombre} ${apellido} (${rol}).`
+          : `Cuenta de ${rol} creada para ${nombre} ${apellido}.`
       });
-    } finally {
-      if (conexion) conexion.release();
+    } catch (error) {
+      console.error('Error dando de alta al integrante:', error);
+      res.status(500).json({
+        error: `Error al crear cuenta (${error.code || 'SQL'}): ${error.sqlMessage || error.message}`
+      });
     }
   }
 );
