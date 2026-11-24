@@ -736,7 +736,7 @@ app.put(
       ).catch(() => {});
 
       const [filas] = await poolConexiones.query(
-        'SELECT nombre, apellido, email FROM usuarios WHERE id = ? AND rol <> "cliente"',
+        "SELECT nombre, apellido, email FROM usuarios WHERE id = ? AND rol <> 'cliente'",
         [idTarget]
       );
       if (!filas.length) {
@@ -744,7 +744,7 @@ app.put(
       }
 
       await poolConexiones.query(
-        'UPDATE usuarios SET rol = ?, activo = ?, actualizado_en = NOW() WHERE id = ?',
+        'UPDATE usuarios SET rol = ?, activo = ? WHERE id = ?',
         [rol, activo, idTarget]
       );
 
@@ -760,12 +760,14 @@ app.put(
         req,
         'ACTUALIZAR_PERMISOS',
         `Actualizó a ${filas[0].nombre} ${filas[0].apellido} (${filas[0].email}) -> rol: ${rol}, activo: ${activo ? 'Sí' : 'No'}`
-      );
+      ).catch(() => {});
 
       res.json({ mensaje: `Permisos de ${filas[0].nombre} actualizados correctamente.` });
     } catch (error) {
       console.error('Error guardando permisos:', error);
-      res.status(500).json({ error: `Error al guardar permisos (${error.code || 'SQL'}): ${error.sqlMessage || error.message}` });
+      res.status(500).json({
+        error: `Error al guardar permisos (${error.code || 'SQL'}): ${error.sqlMessage || error.message}`
+      });
     }
   }
 );
