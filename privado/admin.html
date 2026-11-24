@@ -624,7 +624,10 @@
         <td><input type="checkbox" id="p_ped_${m.id}" ${m.puede_ver_pedidos ? 'checked' : ''} /></td>
         <td><input type="checkbox" id="p_eq_${m.id}" ${m.puede_gestionar_equipo ? 'checked' : ''} /></td>
         <td><input type="checkbox" id="p_act_${m.id}" ${m.activo ? 'checked' : ''} /></td>
-        <td><button class="btn btn-primario" onclick="guardarPermisos(${m.id})">Guardar</button></td>
+        <td style="white-space:nowrap;">
+          <button class="btn btn-primario" onclick="guardarPermisos(${m.id})">Guardar</button>
+          <button class="btn btn-peligro" onclick="darDeBajaEquipo(${m.id}, '${(m.nombre + ' ' + m.apellido).replace(/'/g, "\\'")}')">Dar de baja</button>
+        </td>
       </tr>
     `).join('');
   }
@@ -645,38 +648,23 @@
       credentials: 'same-origin',
       body: JSON.stringify(payload)
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) return mostrarAlerta(data.error || 'Error guardando permisos', true);
     mostrarAlerta(data.mensaje);
     cargarEquipo();
   }
 
-  document.getElementById('formNuevoEmpleado').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const payload = {
-      nombre: document.getElementById('empNombre').value,
-      apellido: document.getElementById('empApellido').value,
-      email: document.getElementById('empEmail').value,
-      password: document.getElementById('empPass').value,
-      rol: document.getElementById('empRol').value,
-      puede_crear_productos: document.getElementById('permCrear').checked,
-      puede_editar_productos: document.getElementById('permEditar').checked,
-      puede_eliminar_productos: document.getElementById('permEliminar').checked,
-      puede_ver_pedidos: document.getElementById('permPedidos').checked,
-      puede_gestionar_equipo: document.getElementById('permEquipo').checked
-    };
-    const res = await fetch('/api/admin/equipo', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify(payload)
+  async function darDeBajaEquipo(id, nombreCompleto) {
+    if (!confirm(`¿Seguro que querés dar de baja del equipo a "${nombreCompleto}"? Perderá todo acceso al panel interno.`)) return;
+    const res = await fetch(`/api/admin/equipo/${id}`, {
+      method: 'DELETE',
+      credentials: 'same-origin'
     });
-    const data = await res.json();
-    if (!res.ok) return mostrarAlerta(data.error || 'Error creando usuario', true);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return mostrarAlerta(data.error || 'Error al dar de baja', true);
     mostrarAlerta(data.mensaje);
-    e.target.reset();
     cargarEquipo();
-  });
+  }
 
   async function cargarAuditoria() {
     const res = await fetch('/api/admin/auditoria', { credentials: 'same-origin' });
