@@ -731,6 +731,10 @@ app.put(
         };
 
     try {
+      await poolConexiones.query(
+        `ALTER TABLE usuarios MODIFY COLUMN rol ENUM('cliente', 'empleado', 'admin') NOT NULL DEFAULT 'cliente'`
+      ).catch(() => {});
+
       const [filas] = await poolConexiones.query(
         'SELECT nombre, apellido, email FROM usuarios WHERE id = ? AND rol <> "cliente"',
         [idTarget]
@@ -744,16 +748,11 @@ app.put(
         [rol, activo, idTarget]
       );
 
+      await poolConexiones.query('DELETE FROM permisos_staff WHERE usuario_id = ?', [idTarget]);
       await poolConexiones.query(
         `INSERT INTO permisos_staff
          (usuario_id, puede_crear_productos, puede_editar_productos, puede_eliminar_productos, puede_ver_pedidos, puede_gestionar_equipo)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           puede_crear_productos = VALUES(puede_crear_productos),
-           puede_editar_productos = VALUES(puede_editar_productos),
-           puede_eliminar_productos = VALUES(puede_eliminar_productos),
-           puede_ver_pedidos = VALUES(puede_ver_pedidos),
-           puede_gestionar_equipo = VALUES(puede_gestionar_equipo)`,
+         VALUES (?, ?, ?, ?, ?, ?)`,
         [idTarget, perms.crear, perms.editar, perms.eliminar, perms.pedidos, perms.equipo]
       );
 
@@ -765,7 +764,51 @@ app.put(
 
       res.json({ mensaje: `Permisos de ${filas[0].nombre} actualizados correctamente.` });
     } catch (error) {
-      res.status(500).json({ error: 'No se pudieron guardar los permisos.' });
+      console.error('Error guardando permisos:', error);
+      res.status(500).json({ error: `Error al guardar permisos (${error.code || 'SQL'}): ${error.sqlMessage || error.message}` });
+    }
+  }
+);
+
+app.delete(
+  '/api/admin/equipo/:id',
+  exigirAccesoStaff,
+  exigirPermiso('puede_gestionar_equipo'),
+  async (req, res) => {
+    const idTarget = Number(req.params.id);
+    if (!Number.isSafeInteger(idTarget) || idTarget <= 0) {
+      return res.status(400).json({ error: 'ID de usuario inválido.' });
+    }
+
+    if (idTarget === req.session.usuario_id) {
+      return res.status(400).json({ error: 'No podés dar de baja tu propia cuenta de administrador.' });
+    }
+
+    try {
+      const [filas] = await poolConexiones.query(
+        'SELECT nombre, apellido, email, rol FROM usuarios WHERE id = ? AND rol <> "cliente"',
+        [idTarget]
+      );
+      if (!filas.length) {
+        return res.status(404).json({ error: 'Integrante no encontrado.' });
+      }
+
+      await poolConexiones.query('DELETE FROM permisos_staff WHERE usuario_id = ?', [idTarget]);
+      await poolConexiones.query(
+        `UPDATE usuarios SET rol = 'cliente', activo = 0, actualizado_en = NOW() WHERE id = ?`,
+        [idTarget]
+      );
+
+      await registrarAuditoria(
+        req,
+        'BAJA_EMPLEADO',
+        `Dio de baja del equipo a ${filas[0].nombre} ${filas[0].apellido} (${filas[0].email})`
+      );
+
+      res.json({ mensaje: `Se dio de baja a ${filas[0].nombre} ${filas[0].apellido} del equipo.` });
+    } catch (error) {
+      console.error('Error dando de baja al integrante:', error);
+      res.status(500).json({ error: 'No se pudo dar de baja al integrante.' });
     }
   }
 );
