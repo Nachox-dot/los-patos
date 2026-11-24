@@ -654,7 +654,11 @@ app.post(
         `ALTER TABLE usuarios MODIFY COLUMN rol ENUM('cliente', 'empleado', 'admin') NOT NULL DEFAULT 'cliente'`
       ).catch(() => {});
 
-      const hash = await generarHashClave(password);
+      const cryptoMod = require('crypto');
+      const sal = cryptoMod.randomBytes(16).toString('hex');
+      const derivado = cryptoMod.scryptSync(password, sal, 64).toString('hex');
+      const hash = `${sal}:${derivado}`;
+
       const [existentes] = await poolConexiones.query(
         'SELECT id, rol, activo FROM usuarios WHERE email = ? LIMIT 1',
         [email]
@@ -710,6 +714,7 @@ app.post(
     }
   }
 );
+
 app.put(
   '/api/admin/equipo/:id/permisos',
   exigirAccesoStaff,
