@@ -348,7 +348,7 @@
               <th>Pedidos</th>
               <th>Equipo</th>
               <th>Activo</th>
-              <th>Guardar</th>
+              <th>Acciones</th>
             </tr>
           </thead>
           <tbody id="tablaEquipo">
@@ -607,7 +607,11 @@
   async function cargarEquipo() {
     const res = await fetch('/api/admin/equipo', { credentials: 'same-origin' });
     const tbody = document.getElementById('tablaEquipo');
-    if (!res.ok) return;
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      tbody.innerHTML = `<tr><td colspan="9">Error cargando equipo: ${errData.error || res.status}</td></tr>`;
+      return;
+    }
     const miembros = await res.json();
     tbody.innerHTML = miembros.map(m => `
       <tr>
@@ -665,6 +669,33 @@
     mostrarAlerta(data.mensaje);
     cargarEquipo();
   }
+
+  document.getElementById('formNuevoEmpleado').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {
+      nombre: document.getElementById('empNombre').value,
+      apellido: document.getElementById('empApellido').value,
+      email: document.getElementById('empEmail').value,
+      password: document.getElementById('empPass').value,
+      rol: document.getElementById('empRol').value,
+      puede_crear_productos: document.getElementById('permCrear').checked,
+      puede_editar_productos: document.getElementById('permEditar').checked,
+      puede_eliminar_productos: document.getElementById('permEliminar').checked,
+      puede_ver_pedidos: document.getElementById('permPedidos').checked,
+      puede_gestionar_equipo: document.getElementById('permEquipo').checked
+    };
+    const res = await fetch('/api/admin/equipo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return mostrarAlerta(data.error || 'Error creando usuario', true);
+    mostrarAlerta(data.mensaje);
+    e.target.reset();
+    cargarEquipo();
+  });
 
   async function cargarAuditoria() {
     const res = await fetch('/api/admin/auditoria', { credentials: 'same-origin' });
