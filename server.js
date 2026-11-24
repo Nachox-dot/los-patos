@@ -786,16 +786,20 @@ app.delete(
 
     try {
       const [filas] = await poolConexiones.query(
-        'SELECT nombre, apellido, email, rol FROM usuarios WHERE id = ? AND rol <> "cliente"',
+        "SELECT nombre, apellido, email, rol FROM usuarios WHERE id = ? AND rol <> 'cliente'",
         [idTarget]
       );
       if (!filas.length) {
         return res.status(404).json({ error: 'Integrante no encontrado.' });
       }
 
-      await poolConexiones.query('DELETE FROM permisos_staff WHERE usuario_id = ?', [idTarget]);
       await poolConexiones.query(
-        `UPDATE usuarios SET rol = 'cliente', activo = 0, actualizado_en = NOW() WHERE id = ?`,
+        'DELETE FROM permisos_staff WHERE usuario_id = ?',
+        [idTarget]
+      ).catch(() => {});
+
+      await poolConexiones.query(
+        "UPDATE usuarios SET rol = 'cliente', activo = 0 WHERE id = ?",
         [idTarget]
       );
 
@@ -803,12 +807,14 @@ app.delete(
         req,
         'BAJA_EMPLEADO',
         `Dio de baja del equipo a ${filas[0].nombre} ${filas[0].apellido} (${filas[0].email})`
-      );
+      ).catch(() => {});
 
       res.json({ mensaje: `Se dio de baja a ${filas[0].nombre} ${filas[0].apellido} del equipo.` });
     } catch (error) {
       console.error('Error dando de baja al integrante:', error);
-      res.status(500).json({ error: 'No se pudo dar de baja al integrante.' });
+      res.status(500).json({
+        error: `Error SQL (${error.code || 'ERR'}): ${error.sqlMessage || error.message}`
+      });
     }
   }
 );
