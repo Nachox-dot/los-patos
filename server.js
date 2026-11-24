@@ -699,7 +699,6 @@ app.post(
     }
   }
 );
-
 app.put(
   '/api/admin/equipo/:id/permisos',
   exigirAccesoStaff,
