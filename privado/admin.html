@@ -235,8 +235,8 @@
             <input type="number" id="nuevoStock" min="0" step="1" required value="10" />
           </div>
           <div>
-            <label>Imagen del producto</label>
-            <input type="file" id="nuevoImagen" accept="image/*" required />
+            <label>Imágenes del producto (podés elegir varias)</label>
+            <input type="file" id="nuevoImagen" accept="image/*" multiple required />
           </div>
         </div>
         <div style="margin-bottom: 14px;">
@@ -258,7 +258,7 @@
               <th>Categoría</th>
               <th>Precio ($ ARS)</th>
               <th>Stock</th>
-              <th>Nueva Foto (opcional)</th>
+              <th>Nuevas Fotos (opcional)</th>
               <th>Acciones</th>
             </tr>
           </thead>
@@ -543,7 +543,7 @@
           <input type="number" id="stock_${p.id}" value="${p.stock_total}" min="0" step="1" style="width:85px;" ${puedeEditar ? '' : 'disabled'} />
         </td>
         <td>
-          ${puedeEditar ? `<input type="file" id="img_${p.id}" accept="image/*" style="max-width:190px;" />` : '<span style="color:#888;">Sin permiso</span>'}
+          ${puedeEditar ? `<input type="file" id="img_${p.id}" accept="image/*" multiple style="max-width:190px;" />` : '<span style="color:#888;">Sin permiso</span>'}
         </td>
         <td style="white-space:nowrap;">
           ${puedeEditar ? `<button class="btn btn-primario" onclick="guardarProducto(${p.id})">Guardar</button>` : ''}
@@ -558,17 +558,19 @@
     const precio = document.getElementById(`precio_${id}`).value;
     const stock = document.getElementById(`stock_${id}`).value;
     const inputImg = document.getElementById(`img_${id}`);
-    let imagen = '';
+    const imagenes = [];
 
-    if (inputImg && inputImg.files && inputImg.files[0]) {
-      imagen = await leerArchivoBase64(inputImg.files[0]);
+    if (inputImg && inputImg.files && inputImg.files.length) {
+      for (const file of inputImg.files) {
+        imagenes.push(await leerArchivoBase64(file));
+      }
     }
 
     const res = await fetch('/api/admin/actualizar-precio', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ productoId: id, precio, stock, imagen })
+      body: JSON.stringify({ productoId: id, precio, stock, imagen: imagenes[0] || '', imagenes })
     });
     const data = await res.json();
     if (!res.ok) return mostrarAlerta(data.error || 'Error al actualizar', true);
@@ -592,10 +594,14 @@
 
   document.getElementById('formCrearProducto').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const archivo = document.getElementById('nuevoImagen').files[0];
-    if (!archivo) return mostrarAlerta('Seleccioná una imagen.', true);
+    const archivos = document.getElementById('nuevoImagen').files;
+    if (!archivos || !archivos.length) return mostrarAlerta('Seleccioná al menos una imagen.', true);
 
-    const imagenBase64 = await leerArchivoBase64(archivo);
+    const imagenesBase64 = [];
+    for (const archivo of archivos) {
+      imagenesBase64.push(await leerArchivoBase64(archivo));
+    }
+
     const payload = {
       categoriaId: document.getElementById('nuevoCatId').value,
       nombre: document.getElementById('nuevoNombre').value,
@@ -603,7 +609,8 @@
       precio: document.getElementById('nuevoPrecio').value,
       stock: document.getElementById('nuevoStock').value,
       descripcion: document.getElementById('nuevoDescripcion').value,
-      imagen: imagenBase64
+      imagen: imagenesBase64[0],
+      imagenes: imagenesBase64
     };
 
     const res = await fetch('/api/admin/crear-producto', {
