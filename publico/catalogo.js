@@ -53,6 +53,13 @@ function crearTarjeta(producto) {
   const nombre = document.createElement('h3');
   nombre.className = 'product-name';
   nombre.textContent = producto.nombre;
+  const rating = document.createElement('div');
+  rating.className = 'product-rating';
+  rating.style.cssText = 'color:#f59e0b;font-size:14px;margin:4px 0;';
+  const llenas = Math.round(Number(producto.promedio_estrellas) || 0);
+  const totalOp = Number(producto.total_opiniones) || 0;
+  const textoOp = totalOp > 0 ? `${Number(producto.promedio_estrellas).toFixed(1)} (${totalOp})` : 'Sin calificaciones';
+  rating.innerHTML = `${'★'.repeat(llenas)}${'☆'.repeat(5 - llenas)} <span style="color:#5f6c65;font-size:12px;">${textoOp}</span>`;
   const desc = document.createElement('p');
   desc.className = 'product-description';
   desc.textContent = producto.descripcion || '';
@@ -63,7 +70,7 @@ function crearTarjeta(producto) {
   enlace.className = 'product-action';
   enlace.href = enlaceFoto.href;
   enlace.textContent = 'Ver producto →';
-  info.append(categoria, nombre, desc, precio, enlace);
+  info.append(categoria, nombre, rating, desc, precio, enlace);
   articulo.append(enlaceFoto, info);
   return articulo;
 }
