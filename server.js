@@ -69,6 +69,17 @@ async function inicializarTablasInternas() {
     `);
 
     await poolConexiones.query(`
+      CREATE TABLE IF NOT EXISTS producto_imagenes (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        producto_id INT NOT NULL,
+        imagen LONGTEXT NOT NULL,
+        orden INT NOT NULL DEFAULT 0,
+        creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT fk_img_producto FOREIGN KEY (producto_id) REFERENCES productos(id) ON DELETE CASCADE
+      )
+    `);
+
+    await poolConexiones.query(`
       CREATE TABLE IF NOT EXISTS producto_opiniones (
         id INT AUTO_INCREMENT PRIMARY KEY,
         producto_id INT NOT NULL,
@@ -341,6 +352,24 @@ app.use('/img', async (req, res, next) => {
   const archivoPedido = decodeURIComponent(req.path).replace(/^\/+/, '');
   const archivoMinuscula = archivoPedido.toLowerCase();
 
+  const matchGaleria = archivoMinuscula.match(/^galeria-(\d+)\.jpg$/);
+  if (matchGaleria) {
+    try {
+      const idImg = Number(matchGaleria[1]);
+      const [filas] = await poolConexiones.query('SELECT imagen FROM producto_imagenes WHERE id = ?', [idImg]);
+      if (filas.length && filas[0].imagen && filas[0].imagen.startsWith('data:image')) {
+        const partes = filas[0].imagen.split(',');
+        const mime = partes[0].match(/:(.*?);/)?.[1] || 'image/jpeg';
+        const buffer = Buffer.from(partes[1], 'base64');
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'no-cache');
+        return res.send(buffer);
+      }
+    } catch (e) {
+      console.error('Error sirviendo imagen de galería desde BD:', e);
+    }
+  }
+
   const matchDb = archivoMinuscula.match(/^db-(\d+)\.jpg$/);
   if (matchDb) {
     try {
@@ -434,12 +463,28 @@ app.post(
         return res.status(404).json({ error: 'No se encontró un producto con ese ID.' });
       }
 
-      const cambioImagen = typeof imagen === 'string' && imagen.trim().length > 0;
+      const listaImagenes = Array.isArray(req.body.imagenes)
+        ? req.body.imagenes.filter(img => typeof img === 'string' && img.trim().length > 0).map(img => img.trim())
+        : [];
+      const imagenPrincipal = listaImagenes.length > 0
+        ? listaImagenes[0]
+        : (typeof imagen === 'string' && imagen.trim().length > 0 ? imagen.trim() : '');
+      const cambioImagen = imagenPrincipal.length > 0;
+
       if (cambioImagen) {
         await poolConexiones.query(
           `UPDATE productos SET precio_base = ?, imagen = ?, actualizado_en = NOW() WHERE id = ?`,
-          [nuevoPrecio, imagen.trim(), idProd]
+          [nuevoPrecio, imagenPrincipal, idProd]
         );
+        await poolConexiones.query('DELETE FROM producto_imagenes WHERE producto_id = ?', [idProd]);
+        if (listaImagenes.length > 1) {
+          for (let idx = 1; idx < listaImagenes.length; idx++) {
+            await poolConexiones.query(
+              'INSERT INTO producto_imagenes (producto_id, imagen, orden) VALUES (?, ?, ?)',
+              [idProd, listaImagenes[idx], idx]
+            );
+          }
+        }
       } else {
         await poolConexiones.query(
           `UPDATE productos SET precio_base = ?, actualizado_en = NOW() WHERE id = ?`,
@@ -480,17 +525,22 @@ app.post(
   exigirAccesoStaff,
   exigirPermiso('puede_crear_productos'),
   async (req, res) => {
-    const { categoriaId, nombre, descripcion, precio, stock, nombreVariante, imagen } = req.body;
+    const { categoriaId, nombre, descripcion, precio, stock, nombreVariante, imagen, imagenes } = req.body;
     const catId = Number(categoriaId) || 1;
     const precioBase = Number(precio);
     const stockInicial = Math.max(0, parseInt(stock, 10) || 0);
     const nombreLimpio = typeof nombre === 'string' ? nombre.trim() : '';
     const descLimpia = typeof descripcion === 'string' ? descripcion.trim() : '';
     const varianteLimpia = typeof nombreVariante === 'string' && nombreVariante.trim() ? nombreVariante.trim() : 'Única';
-    const imgLimpia = typeof imagen === 'string' ? imagen.trim() : '';
+    const listaImagenes = Array.isArray(imagenes)
+      ? imagenes.filter(img => typeof img === 'string' && img.trim().length > 0).map(img => img.trim())
+      : [];
+    const imgLimpia = listaImagenes.length > 0
+      ? listaImagenes[0]
+      : (typeof imagen === 'string' ? imagen.trim() : '');
 
     if (!nombreLimpio || !descLimpia || !Number.isFinite(precioBase) || precioBase < 0 || !imgLimpia) {
-      return res.status(400).json({ error: 'Completá nombre, descripción, precio válido e imagen.' });
+      return res.status(400).json({ error: 'Completá nombre, descripción, precio válido y al menos una imagen.' });
     }
 
     let conexion;
@@ -506,6 +556,15 @@ app.post(
       );
 
       const nuevoProductoId = resProd.insertId;
+
+      if (listaImagenes.length > 1) {
+        for (let idx = 1; idx < listaImagenes.length; idx++) {
+          await conexion.query(
+            `INSERT INTO producto_imagenes (producto_id, imagen, orden) VALUES (?, ?, ?)`,
+            [nuevoProductoId, listaImagenes[idx], idx]
+          );
+        }
+      }
       const skuGenerado = `PROD-${nuevoProductoId}-${Date.now().toString().slice(-4)}`;
 
       const [resVar] = await conexion.query(
@@ -1834,9 +1893,25 @@ app.get('/api/productos/:id', async (req, res) => {
       [id]
     );
 
+    const [extrasRows] = await poolConexiones.query(
+      `SELECT id, imagen FROM producto_imagenes WHERE producto_id = ? ORDER BY orden ASC, id ASC`,
+      [id]
+    ).catch(() => [[]]);
+
+    const imgPrincipalUrl = normalizarRutaImagen(productos[0].id, productos[0].imagen);
+    const imagenesGaleria = [
+      imgPrincipalUrl,
+      ...extrasRows.map(r => (
+        r.imagen && r.imagen.startsWith('data:image')
+          ? `img/galeria-${r.id}.jpg`
+          : normalizarRutaImagen(productos[0].id, r.imagen)
+      ))
+    ];
+
     res.json({
       ...productos[0],
-      imagen: normalizarRutaImagen(productos[0].id, productos[0].imagen),
+      imagen: imgPrincipalUrl,
+      imagenes: imagenesGaleria,
       variantes,
       promedio_estrellas: Number(resumenOp?.promedio || 0),
       total_opiniones: Number(resumenOp?.total || 0),
