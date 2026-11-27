@@ -370,7 +370,7 @@
              OPINIONES
         ========================================== -->
 
-        <section class="reviews-section">
+        <section class="reviews-section" id="seccion-opiniones" hidden>
 
             <div class="section-header">
 
@@ -385,111 +385,7 @@
             </div>
 
 
-            <div class="reviews-grid">
-
-
-                <article class="review-card">
-
-                    <div class="review-stars">
-                        ★★★★★
-                    </div>
-
-                    <p>
-                        "Muy buena atención y productos
-                        de excelente calidad."
-                    </p>
-
-                    <div class="review-user">
-
-                        <div class="user-avatar">
-                            M
-                        </div>
-
-                        <div>
-
-                            <strong>
-                                María
-                            </strong>
-
-                            <span>
-                                Cliente
-                            </span>
-
-                        </div>
-
-                    </div>
-
-                </article>
-
-
-                <article class="review-card">
-
-                    <div class="review-stars">
-                        ★★★★★
-                    </div>
-
-                    <p>
-                        "Encontré todo lo que buscaba
-                        y la compra fue muy sencilla."
-                    </p>
-
-                    <div class="review-user">
-
-                        <div class="user-avatar">
-                            J
-                        </div>
-
-                        <div>
-
-                            <strong>
-                                Juan
-                            </strong>
-
-                            <span>
-                                Cliente
-                            </span>
-
-                        </div>
-
-                    </div>
-
-                </article>
-
-
-                <article class="review-card">
-
-                    <div class="review-stars">
-                        ★★★★★
-                    </div>
-
-                    <p>
-                        "Excelente experiencia. Volvería
-                        a comprar sin dudas."
-                    </p>
-
-                    <div class="review-user">
-
-                        <div class="user-avatar">
-                            L
-                        </div>
-
-                        <div>
-
-                            <strong>
-                                Laura
-                            </strong>
-
-                            <span>
-                                Cliente
-                            </span>
-
-                        </div>
-
-                    </div>
-
-                </article>
-
-            </div>
+            <div class="reviews-grid" id="grid-opiniones-clientes"></div>
 
         </section>
 
@@ -545,6 +441,65 @@
     </footer>
 
     <script src="sesion.js"></script>
+    <script>
+      (async function cargarOpinionesReales() {
+        const seccion = document.getElementById('seccion-opiniones');
+        const grid = document.getElementById('grid-opiniones-clientes');
+        if (!seccion || !grid) return;
+
+        try {
+          const res = await fetch('/api/opiniones-destacadas');
+          if (!res.ok) return;
+          const opiniones = await res.json();
+
+          if (!Array.isArray(opiniones) || opiniones.length === 0) {
+            seccion.hidden = true;
+            return;
+          }
+
+          grid.replaceChildren();
+
+          for (const op of opiniones.slice(0, 3)) {
+            const estrellasNum = Math.max(1, Math.min(5, Number(op.estrellas) || 5));
+            const nombreCliente = [op.nombre, op.apellido].filter(Boolean).join(' ').trim() || 'Cliente';
+            const inicial = (nombreCliente[0] || 'C').toUpperCase();
+
+            const card = document.createElement('article');
+            card.className = 'review-card';
+
+            const stars = document.createElement('div');
+            stars.className = 'review-stars';
+            stars.textContent = '★'.repeat(estrellasNum) + '☆'.repeat(5 - estrellasNum);
+
+            const texto = document.createElement('p');
+            texto.textContent = `"${op.comentario}"`;
+
+            const user = document.createElement('div');
+            user.className = 'review-user';
+
+            const avatar = document.createElement('div');
+            avatar.className = 'user-avatar';
+            avatar.textContent = inicial;
+
+            const datos = document.createElement('div');
+            const strong = document.createElement('strong');
+            strong.textContent = nombreCliente;
+            const span = document.createElement('span');
+            span.textContent = op.producto_nombre ? `Cliente · ${op.producto_nombre}` : 'Cliente';
+
+            datos.append(strong, span);
+            user.append(avatar, datos);
+            card.append(stars, texto, user);
+            grid.append(card);
+          }
+
+          seccion.hidden = false;
+        } catch (err) {
+          console.error('Error cargando experiencias:', err);
+          seccion.hidden = true;
+        }
+      })();
+    </script>
     
 </body>
 </html>
