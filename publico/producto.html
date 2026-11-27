@@ -38,6 +38,7 @@
       <section class="product-info">
         <p class="eyebrow">LOS PATOS · NUESTRA COLECCIÓN</p>
         <h1 id="nombre"></h1>
+        <div id="rating-cabecera" style="color:#f59e0b;font-size:16px;font-weight:600;margin:4px 0 8px;"></div>
         <p id="precio" class="price"></p>
         <p class="short-description" id="descripcion"></p>
         <form id="formulario-agregar">
@@ -68,6 +69,34 @@
         </div>
       </section>
     </article>
+
+    <section class="producto-interaccion" style="margin-top:36px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:24px;">
+      <div style="background:#fff;border:1px solid #dce2df;border-radius:10px;padding:22px;">
+        <h2 style="margin-top:0;color:#1f3b2c;font-size:19px;">Preguntas y dudas sobre el producto</h2>
+        <form id="formPregunta" style="display:flex;flex-direction:column;gap:10px;margin-bottom:18px;">
+          <textarea id="inputPregunta" rows="3" maxlength="800" placeholder="Escribí tu duda sobre talles, características, stock o envío..." required style="padding:10px;border:1px solid #dce2df;border-radius:6px;font-family:inherit;font-size:14px;"></textarea>
+          <button type="submit" class="btn-primary" style="cursor:pointer;">Preguntar</button>
+        </form>
+        <div id="listaPreguntas" style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+
+      <div style="background:#fff;border:1px solid #dce2df;border-radius:10px;padding:22px;">
+        <h2 style="margin-top:0;color:#1f3b2c;font-size:19px;">Calificaciones y opiniones</h2>
+        <div id="resumenEstrellasProducto" style="font-size:16px;font-weight:600;color:#f59e0b;margin-bottom:12px;"></div>
+        <form id="formOpinion" style="display:flex;flex-direction:column;gap:10px;margin-bottom:18px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="font-size:14px;font-weight:600;color:#333;">Tu puntuación:</span>
+            <div id="selectorEstrellas" style="display:flex;gap:4px;font-size:26px;cursor:pointer;color:#f59e0b;user-select:none;" aria-label="Calificación de 1 a 5 estrellas">
+              <span data-val="1">★</span><span data-val="2">★</span><span data-val="3">★</span><span data-val="4">★</span><span data-val="5">★</span>
+            </div>
+          </div>
+          <input type="hidden" id="inputEstrellas" value="5" />
+          <textarea id="inputOpinion" rows="3" maxlength="1000" placeholder="Contá tu experiencia con este producto..." required style="padding:10px;border:1px solid #dce2df;border-radius:6px;font-family:inherit;font-size:14px;"></textarea>
+          <button type="submit" class="btn-primary" style="cursor:pointer;">Publicar opinión</button>
+        </form>
+        <div id="listaOpiniones" style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+    </section>
   </main>
 
   <footer class="footer"><div>© 2026 Los Patos. Todos los derechos reservados.</div><a href="catalogo.html">Volver a productos →</a></footer>
@@ -75,4 +104,3 @@
   <script src="producto.js"></script>
 </body>
 </html>
-
