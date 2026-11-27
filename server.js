@@ -630,7 +630,7 @@ app.post(
     const nombre = String(b.nombre || '').trim();
     const apellido = String(b.apellido || '').trim();
     const email = String(b.email || '').trim().toLowerCase();
-    const password = String(b.password || '');
+    const password = String(b.password || '').trim();
     const rol = b.rol === 'admin' ? 'admin' : 'empleado';
 
     if (!nombre || !apellido || !email || password.length < 8) {
@@ -755,10 +755,22 @@ app.put(
         return res.status(404).json({ error: 'Integrante no encontrado.' });
       }
 
-      await poolConexiones.query(
-        'UPDATE usuarios SET rol = ?, activo = ? WHERE id = ?',
-        [rol, activo, idTarget]
-      );
+      const nuevaPass = typeof b.password === 'string' ? b.password.trim() : '';
+      if (nuevaPass.length > 0) {
+        if (nuevaPass.length < 8) {
+          return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 8 caracteres.' });
+        }
+        const nuevoHash = await hashearClave(nuevaPass);
+        await poolConexiones.query(
+          'UPDATE usuarios SET rol = ?, activo = ?, password_hash = ? WHERE id = ?',
+          [rol, activo, nuevoHash, idTarget]
+        );
+      } else {
+        await poolConexiones.query(
+          'UPDATE usuarios SET rol = ?, activo = ? WHERE id = ?',
+          [rol, activo, idTarget]
+        );
+      }
 
       await poolConexiones.query('DELETE FROM permisos_staff WHERE usuario_id = ?', [idTarget]);
       await poolConexiones.query(
