@@ -296,7 +296,7 @@
 
   <!-- SECCIÓN 3: EQUIPO Y PERMISOS -->
   <section id="secEquipo" class="oculto">
-    <div class="card">
+    <div id="cardAltaEquipo" class="card oculto">
       <h2>Dar de alta nuevo empleado o administrador</h2>
       <form id="formNuevoEmpleado" onsubmit="return false;">
         <div class="grid-form">
@@ -469,6 +469,9 @@
         document.getElementById('tabBtnEquipo').classList.remove('oculto');
         document.getElementById('tabBtnAuditoria').classList.remove('oculto');
         document.getElementById('tabBtnClientes').classList.remove('oculto');
+        if (data.usuario.rol === 'admin') {
+          document.getElementById('cardAltaEquipo').classList.remove('oculto');
+        }
       }
 
       await cargarProductos();
