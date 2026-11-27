@@ -712,15 +712,37 @@
       puede_editar_productos: document.getElementById('permEditar').checked,
       puede_eliminar_productos: document.getElementById('permEliminar').checked,
       puede_ver_pedidos: document.getElementById('permPedidos').checked,
-      puede_gestionar_equipo: document.getElementById('permEquipo').checked
+      puede_gestionar_equipo: document.getElementById('permEquipo').checked,
+      confirmarCambio: false
     };
-    const res = await fetch('/api/admin/equipo', {
+
+    let res = await fetch('/api/admin/equipo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
       body: JSON.stringify(payload)
     });
-    const data = await res.json().catch(() => ({}));
+    let data = await res.json().catch(() => ({}));
+
+    if (res.status === 409 && data.requiereConfirmacion) {
+      const nombreRolElegido = payload.rol === 'admin' ? 'Admin' : 'Empleado';
+      const acepto = confirm(
+        `Este gmail ya existe (${payload.email}). ¿Querés cambiar su rol a "${nombreRolElegido}"?`
+      );
+      if (!acepto) {
+        return;
+      }
+
+      payload.confirmarCambio = true;
+      res = await fetch('/api/admin/equipo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(payload)
+      });
+      data = await res.json().catch(() => ({}));
+    }
+
     if (!res.ok) return mostrarAlerta(data.error || 'Error creando usuario', true);
     mostrarAlerta(data.mensaje);
     e.target.reset();
