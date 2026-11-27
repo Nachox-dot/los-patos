@@ -38,20 +38,44 @@ cantidad.addEventListener('change', () => cambiarCantidad(0));
 selector.addEventListener('change', mostrarEstado);
 
 function cargarImagen(producto) {
-  const rawSrc = producto.imagen_url || producto.imagen || null;
-  if (!rawSrc || typeof rawSrc !== 'string' || !/^(https?:\/\/|\/|img\/)/i.test(rawSrc.trim())) return;
-  const src = encodeURI(rawSrc.trim().replace(/^\/+/, ''));
+  const listaBruta = Array.isArray(producto.imagenes) && producto.imagenes.length
+    ? producto.imagenes
+    : [producto.imagen_url || producto.imagen];
+
+  const srcs = listaBruta
+    .filter(s => typeof s === 'string' && /^(https?:\/\/|\/|img\/)/i.test(s.trim()))
+    .map(s => encodeURI(s.trim().replace(/^\/+/, '')));
+
+  if (!srcs.length) return;
+
   const foto = document.getElementById('foto-producto');
   const miniaturas = document.getElementById('miniaturas');
   miniaturas.replaceChildren();
-  foto.onload = () => { foto.hidden = false; document.getElementById('imagen-placeholder').hidden = true; };
-  foto.onerror = () => { foto.hidden = true; document.getElementById('imagen-placeholder').hidden = false; };
-  foto.alt = producto.nombre;
-  foto.src = src;
-  const thumb = document.createElement('button');
-  thumb.type = 'button'; thumb.className = 'thumbnail active'; thumb.setAttribute('aria-label', 'Imagen principal');
-  const mini = document.createElement('img'); mini.alt = ''; mini.src = src; thumb.append(mini);
-  miniaturas.append(thumb);
+
+  function seleccionarFoto(indice) {
+    foto.onload = () => { foto.hidden = false; document.getElementById('imagen-placeholder').hidden = true; };
+    foto.onerror = () => { foto.hidden = true; document.getElementById('imagen-placeholder').hidden = false; };
+    foto.alt = `${producto.nombre} (${indice + 1})`;
+    foto.src = srcs[indice];
+    miniaturas.querySelectorAll('.thumbnail').forEach((btn, i) => {
+      btn.classList.toggle('active', i === indice);
+    });
+  }
+
+  srcs.forEach((src, idx) => {
+    const thumb = document.createElement('button');
+    thumb.type = 'button';
+    thumb.className = idx === 0 ? 'thumbnail active' : 'thumbnail';
+    thumb.setAttribute('aria-label', `Ver imagen ${idx + 1}`);
+    const mini = document.createElement('img');
+    mini.alt = '';
+    mini.src = src;
+    thumb.append(mini);
+    thumb.addEventListener('click', () => seleccionarFoto(idx));
+    miniaturas.append(thumb);
+  });
+
+  seleccionarFoto(0);
 }
 
 async function iniciar() {
