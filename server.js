@@ -1444,7 +1444,54 @@ app.get('/api/perfil', exigirUsuarioLogueado, async (req, res) => {
        ORDER BY id DESC`,
       [uid]
     );
-    res.json({ usuario, tarjetas, direcciones });
+
+    const [pedidos] = await poolConexiones.query(
+      `SELECT id, token_acceso, entrega, direccion, pago, subtotal, descuento, costo_envio, total, estado, creado_en
+       FROM pedidos_web
+       WHERE usuario_id = ?
+       ORDER BY id DESC`,
+      [uid]
+    );
+
+    let compras = [];
+    if (pedidos.length) {
+      const pedidoIds = pedidos.map(p => p.id);
+      const signos = pedidoIds.map(() => '?').join(',');
+      const [itemsPedidos] = await poolConexiones.query(
+        `SELECT
+           i.id,
+           i.pedido_id,
+           i.producto_nombre,
+           i.variante_nombre,
+           i.precio_unitario,
+           i.cantidad,
+           i.subtotal,
+           p.id AS producto_id,
+           p.imagen
+         FROM pedido_web_items i
+         LEFT JOIN variantes_producto v ON v.id = i.variante_id
+         LEFT JOIN productos p ON p.id = v.producto_id
+         WHERE i.pedido_id IN (${signos})
+         ORDER BY i.id ASC`,
+        pedidoIds
+      );
+
+      const mapaItems = new Map();
+      for (const it of itemsPedidos) {
+        if (!mapaItems.has(it.pedido_id)) mapaItems.set(it.pedido_id, []);
+        mapaItems.get(it.pedido_id).push({
+          ...it,
+          imagen: it.producto_id ? normalizarRutaImagen(it.producto_id, it.imagen) : 'img/Logo.png'
+        });
+      }
+
+      compras = pedidos.map(p => ({
+        ...p,
+        items: mapaItems.get(p.id) || []
+      }));
+    }
+
+    res.json({ usuario, tarjetas, direcciones, compras });
   } catch (error) {
     console.error('Error cargando perfil:', error);
     res.status(500).json({ error: 'No se pudo cargar la información del perfil.' });
