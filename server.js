@@ -69,6 +69,36 @@ async function inicializarTablasInternas() {
     `);
 
     await poolConexiones.query(`
+      CREATE TABLE IF NOT EXISTS producto_opiniones (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        producto_id INT NOT NULL,
+        usuario_id INT NOT NULL,
+        estrellas TINYINT NOT NULL,
+        comentario VARCHAR(1000) NOT NULL,
+        creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        actualizado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_opinion_prod_user (producto_id, usuario_id),
+        CONSTRAINT fk_op_producto FOREIGN KEY (producto_id) REFERENCES productos(id) ON DELETE CASCADE,
+        CONSTRAINT fk_op_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
+      )
+    `);
+
+    await poolConexiones.query(`
+      CREATE TABLE IF NOT EXISTS producto_preguntas (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        producto_id INT NOT NULL,
+        usuario_id INT NOT NULL,
+        pregunta VARCHAR(800) NOT NULL,
+        respuesta VARCHAR(1000) NULL,
+        respondido_por VARCHAR(160) NULL,
+        respondido_en DATETIME NULL,
+        creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT fk_preg_producto FOREIGN KEY (producto_id) REFERENCES productos(id) ON DELETE CASCADE,
+        CONSTRAINT fk_preg_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
+      )
+    `);
+
+    await poolConexiones.query(`
       CREATE TABLE IF NOT EXISTS tarjetas_usuario (
         id INT AUTO_INCREMENT PRIMARY KEY,
         usuario_id INT NOT NULL,
@@ -1665,18 +1695,27 @@ app.get('/api/productos', async (req, res) => {
          p.descripcion,
          p.precio_base,
          p.imagen,
-         c.nombre AS categoria
+         c.nombre AS categoria,
+         COALESCE(ROUND(AVG(o.estrellas), 1), 0) AS promedio_estrellas,
+         COUNT(o.id) AS total_opiniones
        FROM productos p
        JOIN categorias c ON c.id = p.categoria_id
+       LEFT JOIN producto_opiniones o ON o.producto_id = p.id
        WHERE p.activo = TRUE
          AND c.activa = TRUE
          AND (? IS NULL OR c.slug = ?)
+       GROUP BY p.id, p.nombre, p.descripcion, p.precio_base, p.imagen, c.nombre
        ORDER BY p.id DESC
        LIMIT 100`,
       [slugCategoria, slugCategoria]
     );
 
-    res.json(productos.map(p => ({ ...p, imagen: normalizarRutaImagen(p.id, p.imagen) })));
+    res.json(productos.map(p => ({
+      ...p,
+      imagen: normalizarRutaImagen(p.id, p.imagen),
+      promedio_estrellas: Number(p.promedio_estrellas || 0),
+      total_opiniones: Number(p.total_opiniones || 0)
+    })));
 
   } catch (error) {
     console.error(error);
@@ -1723,15 +1762,159 @@ app.get('/api/productos/:id', async (req, res) => {
       [productos[0].precio_base, id]
     );
 
+    const [[resumenOp]] = await poolConexiones.query(
+      `SELECT COALESCE(ROUND(AVG(estrellas), 1), 0) AS promedio, COUNT(*) AS total
+       FROM producto_opiniones
+       WHERE producto_id = ?`,
+      [id]
+    );
+
+    const [opiniones] = await poolConexiones.query(
+      `SELECT o.id, o.estrellas, o.comentario, o.creado_en, u.nombre, u.apellido
+       FROM producto_opiniones o
+       JOIN usuarios u ON u.id = o.usuario_id
+       WHERE o.producto_id = ?
+       ORDER BY o.creado_en DESC`,
+      [id]
+    );
+
+    const [preguntas] = await poolConexiones.query(
+      `SELECT q.id, q.pregunta, q.respuesta, q.respondido_por, q.respondido_en, q.creado_en, u.nombre, u.apellido
+       FROM producto_preguntas q
+       JOIN usuarios u ON u.id = q.usuario_id
+       WHERE q.producto_id = ?
+       ORDER BY q.creado_en DESC`,
+      [id]
+    );
+
     res.json({
       ...productos[0],
       imagen: normalizarRutaImagen(productos[0].id, productos[0].imagen),
-      variantes
+      variantes,
+      promedio_estrellas: Number(resumenOp?.promedio || 0),
+      total_opiniones: Number(resumenOp?.total || 0),
+      opiniones,
+      preguntas
     });
 
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Error al obtener el producto' });
+  }
+});
+
+// Publicar o actualizar calificación y opinión de un producto (requiere sesión)
+app.post('/api/productos/:id/opiniones', exigirSesion, async (req, res) => {
+  const id = Number(req.params.id);
+  const estrellas = Number(req.body?.estrellas);
+  const comentario = String(req.body?.comentario || '').trim();
+
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'Producto inválido.' });
+  }
+  if (!Number.isInteger(estrellas) || estrellas < 1 || estrellas > 5) {
+    return res.status(400).json({ error: 'Seleccioná una calificación de 1 a 5 estrellas.' });
+  }
+  if (comentario.length < 3 || comentario.length > 1000) {
+    return res.status(400).json({ error: 'Escribí una opinión de entre 3 y 1000 caracteres.' });
+  }
+
+  try {
+    const [prod] = await poolConexiones.query('SELECT id FROM productos WHERE id = ? AND activo = 1', [id]);
+    if (!prod.length) {
+      return res.status(404).json({ error: 'Producto no encontrado.' });
+    }
+
+    await poolConexiones.query(
+      `INSERT INTO producto_opiniones (producto_id, usuario_id, estrellas, comentario, creado_en)
+       VALUES (?, ?, ?, ?, NOW())
+       ON DUPLICATE KEY UPDATE
+         estrellas = VALUES(estrellas),
+         comentario = VALUES(comentario),
+         actualizado_en = NOW()`,
+      [id, req.session.usuario_id, estrellas, comentario]
+    );
+
+    res.status(201).json({ mensaje: '¡Tu calificación y opinión fueron publicadas!' });
+  } catch (error) {
+    console.error('Error guardando opinión:', error);
+    res.status(500).json({ error: 'No se pudo guardar tu opinión.' });
+  }
+});
+
+// Publicar una pregunta / duda sobre un producto (requiere sesión)
+app.post('/api/productos/:id/preguntas', exigirSesion, async (req, res) => {
+  const id = Number(req.params.id);
+  const pregunta = String(req.body?.pregunta || '').trim();
+
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'Producto inválido.' });
+  }
+  if (pregunta.length < 5 || pregunta.length > 800) {
+    return res.status(400).json({ error: 'Escribí tu pregunta (entre 5 y 800 caracteres).' });
+  }
+
+  try {
+    const [prod] = await poolConexiones.query('SELECT id FROM productos WHERE id = ? AND activo = 1', [id]);
+    if (!prod.length) {
+      return res.status(404).json({ error: 'Producto no encontrado.' });
+    }
+
+    await poolConexiones.query(
+      `INSERT INTO producto_preguntas (producto_id, usuario_id, pregunta, creado_en)
+       VALUES (?, ?, ?, NOW())`,
+      [id, req.session.usuario_id, pregunta]
+    );
+
+    res.status(201).json({ mensaje: '¡Tu pregunta fue enviada! Pronto te responderemos.' });
+  } catch (error) {
+    console.error('Error guardando pregunta:', error);
+    res.status(500).json({ error: 'No se pudo enviar la pregunta.' });
+  }
+});
+
+// Listar todas las preguntas de productos para responder en Gestión Interna
+app.get('/api/admin/preguntas', exigirAccesoStaff, async (req, res) => {
+  try {
+    const [preguntas] = await poolConexiones.query(
+      `SELECT q.id, q.producto_id, p.nombre AS producto_nombre, q.pregunta, q.respuesta, q.respondido_por, q.respondido_en, q.creado_en, u.nombre, u.apellido, u.email
+       FROM producto_preguntas q
+       JOIN productos p ON p.id = q.producto_id
+       JOIN usuarios u ON u.id = q.usuario_id
+       ORDER BY (q.respuesta IS NULL) DESC, q.creado_en DESC
+       LIMIT 100`
+    );
+    res.json(preguntas);
+  } catch (error) {
+    console.error('Error cargando preguntas en admin:', error);
+    res.status(500).json({ error: 'No se pudieron cargar las preguntas.' });
+  }
+});
+
+// Responder pregunta desde el equipo / administración
+app.put('/api/admin/preguntas/:id/responder', exigirAccesoStaff, async (req, res) => {
+  const idPregunta = Number(req.params.id);
+  const respuesta = String(req.body?.respuesta || '').trim();
+
+  if (!Number.isSafeInteger(idPregunta) || idPregunta <= 0 || !respuesta || respuesta.length > 1000) {
+    return res.status(400).json({ error: 'Respuesta inválida.' });
+  }
+
+  try {
+    const nombreStaff = `${req.staffUsuario.nombre} ${req.staffUsuario.apellido}`.trim();
+    const [upd] = await poolConexiones.query(
+      `UPDATE producto_preguntas
+       SET respuesta = ?, respondido_por = ?, respondido_en = NOW()
+       WHERE id = ?`,
+      [respuesta, nombreStaff, idPregunta]
+    );
+    if (!upd.affectedRows) {
+      return res.status(404).json({ error: 'Pregunta no encontrada.' });
+    }
+    res.json({ mensaje: 'Respuesta publicada correctamente.' });
+  } catch (error) {
+    console.error('Error respondiendo pregunta:', error);
+    res.status(500).json({ error: 'No se pudo guardar la respuesta.' });
   }
 });
 
