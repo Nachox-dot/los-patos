@@ -71,6 +71,7 @@ async function iniciar() {
     document.getElementById('miga-producto').textContent = producto.nombre;
     document.getElementById('descripcion').textContent = producto.descripcion || 'Descubrí este producto de nuestra colección.';
     document.getElementById('descripcion-detalle').textContent = producto.descripcion || 'Para conocer más detalles, contactanos.';
+    renderizarInteraccion(producto);
     cargarImagen(producto);
     selector.replaceChildren();
     if (!variantes.length) {
@@ -139,6 +140,126 @@ formulario.addEventListener('submit', async evento => {
   } finally {
     botonAgregar.disabled = false;
   }
+});
+
+
+function renderizarInteraccion(producto) {
+  const llenas = Math.round(Number(producto.promedio_estrellas) || 0);
+  const totalOp = Number(producto.total_opiniones) || 0;
+  const estrellasTexto = `${'★'.repeat(llenas)}${'☆'.repeat(5 - llenas)}`;
+  const detalleTexto = totalOp > 0
+    ? `${Number(producto.promedio_estrellas).toFixed(1)} de 5 (${totalOp} ${totalOp === 1 ? 'opinión' : 'opiniones'})`
+    : 'Sin calificaciones todavía';
+
+  const cab = document.getElementById('rating-cabecera');
+  if (cab) {
+    cab.innerHTML = `${estrellasTexto} <span style="color:#5f6c65;font-size:13px;font-weight:500;">${detalleTexto}</span>`;
+  }
+
+  const resOp = document.getElementById('resumenEstrellasProducto');
+  if (resOp) {
+    resOp.innerHTML = `${estrellasTexto} <span style="color:#1e2421;font-size:14px;">${detalleTexto}</span>`;
+  }
+
+  const listaOp = document.getElementById('listaOpiniones');
+  if (listaOp) {
+    const opiniones = Array.isArray(producto.opiniones) ? producto.opiniones : [];
+    listaOp.innerHTML = opiniones.length
+      ? opiniones.map(o => `
+          <div style="border-top:1px solid #eee;padding-top:10px;">
+            <div style="color:#f59e0b;font-size:14px;">
+              ${'★'.repeat(o.estrellas)}${'☆'.repeat(5 - o.estrellas)}
+              <strong style="color:#1e2421;margin-left:4px;">${o.nombre} ${o.apellido}</strong>
+              <small style="color:#777;margin-left:6px;">${new Date(o.creado_en).toLocaleDateString('es-AR')}</small>
+            </div>
+            <p style="margin:4px 0 0;font-size:14px;color:#333;">${o.comentario}</p>
+          </div>
+        `).join('')
+      : '<p style="color:#666;font-size:13px;margin:0;">Todavía no hay opiniones. ¡Sé el primero en calificar!</p>';
+  }
+
+  const listaPreg = document.getElementById('listaPreguntas');
+  if (listaPreg) {
+    const preguntas = Array.isArray(producto.preguntas) ? producto.preguntas : [];
+    listaPreg.innerHTML = preguntas.length
+      ? preguntas.map(q => `
+          <div style="border-top:1px solid #eee;padding-top:10px;">
+            <div style="font-size:14px;">
+              <strong>${q.nombre}:</strong> ${q.pregunta}
+              <small style="color:#777;margin-left:6px;">${new Date(q.creado_en).toLocaleDateString('es-AR')}</small>
+            </div>
+            ${q.respuesta
+              ? `<div style="margin:6px 0 0 12px;padding:8px 10px;background:#f4f6f5;border-left:3px solid #1f3b2c;font-size:13px;"><strong>Los Patos:</strong> ${q.respuesta}</div>`
+              : `<div style="margin:4px 0 0 12px;font-size:12px;color:#777;">Pendiente de respuesta</div>`}
+          </div>
+        `).join('')
+      : '<p style="color:#666;font-size:13px;margin:0;">Todavía no hay preguntas sobre este producto.</p>';
+  }
+}
+
+async function recargarInteraccion() {
+  try {
+    const res = await fetch(`/api/productos/${encodeURIComponent(idProducto)}`);
+    if (!res.ok) return;
+    const prod = await res.json();
+    renderizarInteraccion(prod);
+  } catch {}
+}
+
+const estrellasSpans = document.querySelectorAll('#selectorEstrellas span');
+const inputEstrellas = document.getElementById('inputEstrellas');
+if (estrellasSpans.length && inputEstrellas) {
+  const pintar = val => estrellasSpans.forEach(s => { s.textContent = Number(s.dataset.val) <= val ? '★' : '☆'; });
+  estrellasSpans.forEach(s => {
+    s.addEventListener('click', () => {
+      inputEstrellas.value = s.dataset.val;
+      pintar(Number(s.dataset.val));
+    });
+  });
+  pintar(5);
+}
+
+document.getElementById('formOpinion')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await fetch(`/api/productos/${encodeURIComponent(idProducto)}/opiniones`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      estrellas: Number(inputEstrellas.value),
+      comentario: document.getElementById('inputOpinion').value
+    })
+  });
+  if (res.status === 401) {
+    alert('Iniciá sesión para calificar el producto.');
+    window.location.href = '/login';
+    return;
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return alert(data.error || 'No se pudo publicar tu opinión.');
+  document.getElementById('inputOpinion').value = '';
+  recargarInteraccion();
+});
+
+document.getElementById('formPregunta')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await fetch(`/api/productos/${encodeURIComponent(idProducto)}/preguntas`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      pregunta: document.getElementById('inputPregunta').value
+    })
+  });
+  if (res.status === 401) {
+    alert('Iniciá sesión para hacer una pregunta.');
+    window.location.href = '/login';
+    return;
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return alert(data.error || 'No se pudo enviar tu pregunta.');
+  document.getElementById('inputPregunta').value = '';
+  recargarInteraccion();
 });
 
 iniciar();
