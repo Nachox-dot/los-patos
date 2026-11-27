@@ -1802,15 +1802,21 @@ app.get('/api/productos', async (req, res) => {
          p.precio_base,
          p.imagen,
          c.nombre AS categoria,
-         COALESCE(ROUND(AVG(o.estrellas), 1), 0) AS promedio_estrellas,
-         COUNT(o.id) AS total_opiniones
+         COALESCE(op.promedio_estrellas, 0) AS promedio_estrellas,
+         COALESCE(op.total_opiniones, 0) AS total_opiniones
        FROM productos p
        JOIN categorias c ON c.id = p.categoria_id
-       LEFT JOIN producto_opiniones o ON o.producto_id = p.id
+       LEFT JOIN (
+         SELECT
+           producto_id,
+           ROUND(AVG(estrellas), 1) AS promedio_estrellas,
+           COUNT(id) AS total_opiniones
+         FROM producto_opiniones
+         GROUP BY producto_id
+       ) op ON op.producto_id = p.id
        WHERE p.activo = TRUE
          AND c.activa = TRUE
          AND (? IS NULL OR c.slug = ?)
-       GROUP BY p.id, p.nombre, p.descripcion, p.precio_base, p.imagen, c.nombre
        ORDER BY p.id DESC
        LIMIT 100`,
       [slugCategoria, slugCategoria]
@@ -1824,7 +1830,7 @@ app.get('/api/productos', async (req, res) => {
     })));
 
   } catch (error) {
-    console.error(error);
+    console.error('Error en GET /api/productos:', error);
     res.status(500).json({ error: 'Error al obtener productos' });
   }
 });
