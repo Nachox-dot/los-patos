@@ -201,6 +201,7 @@
   <button id="tabBtnPedidos" class="oculto" onclick="mostrarTab('pedidos')">Pedidos Web</button>
   <button id="tabBtnEquipo" class="oculto" onclick="mostrarTab('equipo')">Equipo y Permisos</button>
   <button id="tabBtnAuditoria" class="oculto" onclick="mostrarTab('auditoria')">Auditoría</button>
+  <button id="tabBtnClientes" class="oculto" onclick="mostrarTab('clientes')">Clientes Registrados</button>
 </nav>
 
 <main>
@@ -380,6 +381,30 @@
       </div>
     </div>
   </section>
+
+  <!-- SECCIÓN 5: CLIENTES REGISTRADOS -->
+  <section id="secClientes" class="oculto">
+    <div class="card">
+      <h2>Historial de clientes registrados en la tienda</h2>
+      <div class="tabla-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Nombre</th>
+              <th>Apellido</th>
+              <th>Correo (Gmail)</th>
+              <th>Estado</th>
+              <th>Fecha de registro</th>
+            </tr>
+          </thead>
+          <tbody id="tablaClientes">
+            <tr><td colspan="6">Cargando clientes registrados...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 </main>
 
 <script>
@@ -394,7 +419,7 @@
   }
 
   function mostrarTab(nombre) {
-    ['inventario', 'pedidos', 'equipo', 'auditoria'].forEach(t => {
+    ['inventario', 'pedidos', 'equipo', 'auditoria', 'clientes'].forEach(t => {
       const cap = t.charAt(0).toUpperCase() + t.slice(1);
       document.getElementById('sec' + cap).classList.toggle('oculto', t !== nombre);
       document.getElementById('tabBtn' + cap).classList.toggle('activo', t === nombre);
@@ -402,6 +427,7 @@
     if (nombre === 'pedidos') cargarPedidos();
     if (nombre === 'equipo') cargarEquipo();
     if (nombre === 'auditoria') cargarAuditoria();
+    if (nombre === 'clientes') cargarClientes();
   }
 
   function leerArchivoBase64(file) {
@@ -442,6 +468,7 @@
       if (PERMISOS.puede_gestionar_equipo) {
         document.getElementById('tabBtnEquipo').classList.remove('oculto');
         document.getElementById('tabBtnAuditoria').classList.remove('oculto');
+        document.getElementById('tabBtnClientes').classList.remove('oculto');
       }
 
       await cargarProductos();
@@ -712,6 +739,35 @@
         <td><strong>${l.usuario_nombre}</strong><br><small>${l.usuario_email}</small></td>
         <td><span class="badge-rol" style="background:#e6ece9;color:#1f3b2c;">${l.accion}</span></td>
         <td>${l.detalle}</td>
+      </tr>
+    `).join('');
+  }
+
+  async function cargarClientes() {
+    const res = await fetch('/api/admin/clientes', { credentials: 'same-origin' });
+    const tbody = document.getElementById('tablaClientes');
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      tbody.innerHTML = `<tr><td colspan="6">Error cargando clientes: ${errData.error || res.status}</td></tr>`;
+      return;
+    }
+    const clientes = await res.json();
+    if (!clientes.length) {
+      tbody.innerHTML = '<tr><td colspan="6">Todavía no hay clientes registrados en la tienda.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = clientes.map(c => `
+      <tr>
+        <td><strong>#${c.id}</strong></td>
+        <td>${c.nombre || '-'}</td>
+        <td>${c.apellido || '-'}</td>
+        <td>${c.email}</td>
+        <td>
+          <span class="badge-rol" style="background:${c.activo ? '#e6f4ea' : '#fce8e6'};color:${c.activo ? '#137333' : '#b42318'};">
+            ${c.activo ? 'Verificado' : 'Pendiente / Baja'}
+          </span>
+        </td>
+        <td style="white-space:nowrap;">${c.creado_en ? new Date(c.creado_en).toLocaleString('es-AR') : '-'}</td>
       </tr>
     `).join('');
   }
