@@ -202,6 +202,7 @@
   <button id="tabBtnEquipo" class="oculto" onclick="mostrarTab('equipo')">Equipo y Permisos</button>
   <button id="tabBtnAuditoria" class="oculto" onclick="mostrarTab('auditoria')">Auditoría</button>
   <button id="tabBtnClientes" class="oculto" onclick="mostrarTab('clientes')">Clientes Registrados</button>
+  <button id="tabBtnPreguntas" onclick="mostrarTab('preguntas')">Preguntas y Dudas</button>
 </nav>
 
 <main>
@@ -405,6 +406,29 @@
       </div>
     </div>
   </section>
+
+  <!-- SECCIÓN 6: PREGUNTAS Y DUDAS -->
+  <section id="secPreguntas" class="oculto">
+    <div class="card">
+      <h2>Preguntas y dudas de clientes sobre productos</h2>
+      <div class="tabla-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>Producto</th>
+              <th>Cliente</th>
+              <th>Consulta</th>
+              <th>Respuesta del equipo</th>
+              <th>Acción</th>
+            </tr>
+          </thead>
+          <tbody id="tablaPreguntas">
+            <tr><td colspan="5">Cargando preguntas...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 </main>
 
 <script>
@@ -419,7 +443,7 @@
   }
 
   function mostrarTab(nombre) {
-    ['inventario', 'pedidos', 'equipo', 'auditoria', 'clientes'].forEach(t => {
+    ['inventario', 'pedidos', 'equipo', 'auditoria', 'clientes', 'preguntas'].forEach(t => {
       const cap = t.charAt(0).toUpperCase() + t.slice(1);
       document.getElementById('sec' + cap).classList.toggle('oculto', t !== nombre);
       document.getElementById('tabBtn' + cap).classList.toggle('activo', t === nombre);
@@ -428,6 +452,7 @@
     if (nombre === 'equipo') cargarEquipo();
     if (nombre === 'auditoria') cargarAuditoria();
     if (nombre === 'clientes') cargarClientes();
+    if (nombre === 'preguntas') cargarPreguntasAdmin();
   }
 
   function leerArchivoBase64(file) {
@@ -795,6 +820,53 @@
         <td style="white-space:nowrap;">${c.creado_en ? new Date(c.creado_en).toLocaleString('es-AR') : '-'}</td>
       </tr>
     `).join('');
+  }
+
+  async function cargarPreguntasAdmin() {
+    const res = await fetch('/api/admin/preguntas', { credentials: 'same-origin' });
+    const tbody = document.getElementById('tablaPreguntas');
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      tbody.innerHTML = `<tr><td colspan="5">Error cargando preguntas: ${errData.error || res.status}</td></tr>`;
+      return;
+    }
+    const lista = await res.json();
+    if (!lista.length) {
+      tbody.innerHTML = '<tr><td colspan="5">Todavía no hay preguntas de clientes.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = lista.map(q => `
+      <tr>
+        <td><strong>${q.producto_nombre}</strong><br><small>#${q.producto_id}</small></td>
+        <td>${q.nombre} ${q.apellido}<br><small>${q.email}</small></td>
+        <td>
+          <div>${q.pregunta}</div>
+          <small style="color:#666;">${new Date(q.creado_en).toLocaleString('es-AR')}</small>
+        </td>
+        <td>
+          <textarea id="resp_preg_${q.id}" rows="2" maxlength="1000" placeholder="Escribí una respuesta..." style="min-width:220px;">${q.respuesta || ''}</textarea>
+          ${q.respondido_por ? `<small style="color:#137333;display:block;margin-top:4px;">Respondido por ${q.respondido_por}</small>` : ''}
+        </td>
+        <td>
+          <button class="btn btn-primario" onclick="responderPreguntaAdmin(${q.id})">Responder</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  async function responderPreguntaAdmin(id) {
+    const respuesta = document.getElementById(`resp_preg_${id}`).value.trim();
+    if (!respuesta) return mostrarAlerta('Escribí una respuesta antes de enviar.', true);
+    const res = await fetch(`/api/admin/preguntas/${id}/responder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ respuesta })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return mostrarAlerta(data.error || 'Error al responder', true);
+    mostrarAlerta(data.mensaje);
+    cargarPreguntasAdmin();
   }
 
   iniciarPanel();
