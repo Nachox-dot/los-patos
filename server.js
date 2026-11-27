@@ -1850,6 +1850,32 @@ app.get('/api/productos/:id', async (req, res) => {
   }
 });
 
+// Opiniones reales destacadas para la portada (máximo 3, ordenadas por mejor puntuación)
+app.get('/api/opiniones-destacadas', async (req, res) => {
+  try {
+    const [opiniones] = await poolConexiones.query(
+      `SELECT
+         o.id,
+         o.estrellas,
+         o.comentario,
+         o.creado_en,
+         u.nombre,
+         u.apellido,
+         p.nombre AS producto_nombre
+       FROM producto_opiniones o
+       JOIN usuarios u ON u.id = o.usuario_id
+       JOIN productos p ON p.id = o.producto_id AND p.activo = 1
+       WHERE TRIM(o.comentario) <> ''
+       ORDER BY o.estrellas DESC, o.actualizado_en DESC, o.id DESC
+       LIMIT 3`
+    );
+    res.json(opiniones);
+  } catch (error) {
+    console.error('Error cargando opiniones destacadas:', error);
+    res.status(500).json({ error: 'No se pudieron cargar las opiniones.' });
+  }
+});
+
 // Publicar o actualizar calificación y opinión de un producto (requiere sesión)
 app.post('/api/productos/:id/opiniones', exigirSesion, async (req, res) => {
   const id = Number(req.params.id);
