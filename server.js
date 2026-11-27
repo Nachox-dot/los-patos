@@ -626,6 +626,11 @@ app.post(
   exigirAccesoStaff,
   exigirPermiso('puede_gestionar_equipo'),
   async (req, res) => {
+    if (req.staffUsuario?.rol !== 'admin') {
+      return res.status(403).json({
+        error: 'Solo las cuentas con rol de Administrador pueden dar de alta nuevos empleados o administradores.'
+      });
+    }
     const b = req.body || {};
     const nombre = String(b.nombre || '').trim();
     const apellido = String(b.apellido || '').trim();
@@ -649,15 +654,15 @@ app.post(
           equipo: b.puede_gestionar_equipo ? 1 : 0
         };
 
+    const confirmarCambio = Boolean(b.confirmarCambio);
+
     try {
       await poolConexiones.query(
         `ALTER TABLE usuarios MODIFY COLUMN rol ENUM('cliente', 'empleado', 'admin') NOT NULL DEFAULT 'cliente'`
       ).catch(() => {});
 
-      const hash = await hashearClave(password);
-
       const [existentes] = await poolConexiones.query(
-        'SELECT id, rol, activo FROM usuarios WHERE email = ? LIMIT 1',
+        'SELECT id, nombre, apellido, rol, activo FROM usuarios WHERE email = ? LIMIT 1',
         [email]
       );
 
@@ -665,11 +670,25 @@ app.post(
       let esReactivacion = false;
 
       if (existentes.length) {
-        if (existentes[0].rol !== 'cliente' && Number(existentes[0].activo) === 1) {
-          return res.status(409).json({
-            error: 'Ese correo ya pertenece a un integrante activo del equipo.'
+        if (existentes[0].id === req.session.usuario_id && rol !== 'admin') {
+          return res.status(400).json({
+            error: 'No podés cambiar tu propia cuenta de Administrador a Empleado.'
           });
         }
+
+        if (!confirmarCambio) {
+          return res.status(409).json({
+            requiereConfirmacion: true,
+            usuarioExistente: {
+              nombre: existentes[0].nombre,
+              apellido: existentes[0].apellido,
+              rol: existentes[0].rol,
+              activo: Number(existentes[0].activo)
+            }
+          });
+        }
+
+        const hash = await hashearClave(password);
         usuarioId = existentes[0].id;
         esReactivacion = true;
         await poolConexiones.query(
@@ -677,6 +696,7 @@ app.post(
           [nombre, apellido, hash, rol, usuarioId]
         );
       } else {
+        const hash = await hashearClave(password);
         const [ins] = await poolConexiones.query(
           'INSERT INTO usuarios (nombre, apellido, email, password_hash, rol, activo) VALUES (?, ?, ?, ?, ?, 1)',
           [nombre, apellido, email, hash, rol]
