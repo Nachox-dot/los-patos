@@ -2334,12 +2334,8 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
     });
   }
 
-  if (!['tarjeta', 'transferencia', 'efectivo'].includes(b.pago) || !['retiro', 'domicilio'].includes(b.entrega)) {
-    return res.status(400).json({ error: 'Seleccioná un método de pago y de entrega.' });
-  }
-
-  if (b.pago === 'efectivo' && b.entrega !== 'retiro') {
-    return res.status(400).json({ error: 'El pago en efectivo es solo al retirar en el local.' });
+  if (b.pago !== 'transferencia' || !['retiro', 'domicilio'].includes(b.entrega)) {
+    return res.status(400).json({ error: 'Seleccioná un método de pago y de entrega válidos.' });
   }
 
   if (b.entrega === 'domicilio' && (!valido(b.direccion, 240) || !regexCalle.test(b.direccion.trim()))) {
@@ -2373,55 +2369,7 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
       throw Object.assign(new Error('Usuario no encontrado.'), { http: 401 });
     }
 
-    let detallePago = null;
-
-    if (b.pago === 'tarjeta') {
-      const cvv = String(b.tarjeta_cvv || '').trim();
-      if (!/^\d{3,4}$/.test(cvv)) {
-        throw Object.assign(new Error('Ingresá un código de seguridad (CVV) válido de 3 o 4 dígitos.'), { http: 400 });
-      }
-
-      const tarjetaId = b.tarjeta_id && b.tarjeta_id !== 'nueva' ? Number(b.tarjeta_id) : null;
-
-      if (tarjetaId) {
-        if (!Number.isSafeInteger(tarjetaId) || tarjetaId <= 0) {
-          throw Object.assign(new Error('Tarjeta seleccionada inválida.'), { http: 400 });
-        }
-        const [tarjetas] = await conexion.query(
-          'SELECT alias_banco, ultimos_4, tipo FROM tarjetas_usuario WHERE id = ? AND usuario_id = ? LIMIT 1',
-          [tarjetaId, usuarioId]
-        );
-        if (!tarjetas.length) {
-          throw Object.assign(new Error('No encontramos la tarjeta seleccionada en tu perfil.'), { http: 404 });
-        }
-        const t = tarjetas[0];
-        detallePago = `${t.tipo === 'credito' ? 'Crédito' : 'Débito'} ${t.alias_banco} •••• ${t.ultimos_4}`;
-      } else {
-        const tipo = b.tarjeta_tipo === 'credito' ? 'credito' : 'debito';
-        const banco = String(b.tarjeta_banco || '').trim();
-        const numero = String(b.tarjeta_numero || '').replace(/\D/g, '');
-        const titular = String(b.tarjeta_titular || '').trim();
-        const vencimiento = String(b.tarjeta_vencimiento || '').trim();
-
-        if (!banco || banco.length > 80 || numero.length < 13 || numero.length > 19 || !titular || titular.length > 120 || !/^(0[1-9]|1[0-2])\/\d{4}$/.test(vencimiento)) {
-          throw Object.assign(new Error('Completá correctamente todos los datos de la tarjeta (vencimiento MM/AAAA).'), { http: 400 });
-        }
-
-        const ultimos4 = numero.slice(-4);
-        detallePago = `${tipo === 'credito' ? 'Crédito' : 'Débito'} ${banco} •••• ${ultimos4}`;
-
-        if (b.guardar_tarjeta === true || b.guardar_tarjeta === '1' || b.guardar_tarjeta === 'true') {
-          await conexion.query(
-            'INSERT INTO tarjetas_usuario (usuario_id, alias_banco, ultimos_4, titular, vencimiento, tipo) VALUES (?, ?, ?, ?, ?, ?)',
-            [usuarioId, banco, ultimos4, capitalizarTexto(titular), vencimiento, tipo]
-          );
-        }
-      }
-    } else if (b.pago === 'transferencia') {
-      detallePago = 'Transferencia bancaria / Billetera virtual';
-    } else {
-      detallePago = 'Efectivo al retirar en el local';
-    }
+    const detallePago = 'Transferencia bancaria / Billetera virtual';
 
     const items = [];
 
