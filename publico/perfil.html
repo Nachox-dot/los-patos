@@ -139,6 +139,18 @@
       cursor: pointer;
     }
     .btn-primario:hover { opacity: 0.92; }
+    .btn-peligro-solido {
+      background: #dc2626;
+      color: #fff;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-peligro-solido:hover { background: #b91c1c; }
+    .btn-peligro-solido:disabled { opacity: 0.6; cursor: not-allowed; }
     .btn-link {
       background: none;
       border: none;
@@ -384,6 +396,39 @@
           <div class="item-der"><span id="badgeComprasPendientes" style="font-size:12px;font-weight:600;color:#15803d;"></span> ›</div>
         </div>
       </div>
+
+      <!-- ZONA PARA BORRAR CUENTA -->
+      <div class="card" style="margin-top: 20px;">
+        <div class="item-menu" onclick="toggleConfirmarBorrado()">
+          <div class="item-izq">
+            <div class="icono-box peligro">🗑️</div>
+            <div>
+              <div class="item-titulo" style="color:#dc2626;">Borrar cuenta</div>
+              <div class="item-sub">Eliminá tu cuenta y cerrá tu sesión de forma definitiva</div>
+            </div>
+          </div>
+          <div class="item-der">›</div>
+        </div>
+      </div>
+
+      <div id="cajaConfirmarBorrado" class="caja-confirmar-borrado">
+        <p style="font-size:14px; font-weight:600; color:#991b1b; margin-bottom:6px;">
+          ¿Seguro que querés borrar tu cuenta?
+        </p>
+        <p style="font-size:13px; color:#6b7280; margin-bottom:12px;">
+          Esta acción eliminará tus tarjetas y direcciones guardadas y desactivará tu cuenta. Ingresá tu contraseña actual para confirmar.
+        </p>
+        <div class="campo" style="margin-bottom:12px;">
+          <label for="passBorrarCuenta">Contraseña actual</label>
+          <input type="password" id="passBorrarCuenta" placeholder="Ingresá tu contraseña" autocomplete="current-password" />
+        </div>
+        <div style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;">
+          <button type="button" class="btn-secundario" onclick="toggleConfirmarBorrado(false)">Cancelar</button>
+          <button type="button" id="btnConfirmarBorrado" class="btn-peligro-solido" onclick="ejecutarBorradoCuenta()">
+            Borrar cuenta definitivamente
+          </button>
+        </div>
+      </div>
     </section>
 
     <!-- VISTA 1: INFORMACIÓN DE TU PERFIL -->
@@ -427,7 +472,6 @@
           </div>
           <div class="item-der"><span class="check-verde">✓</span> ›</div>
         </div>
-        
 
         <div class="item-menu" onclick="abrirModalPassword()">
           <div class="item-izq">
@@ -440,6 +484,7 @@
           <div class="item-der"><span class="check-verde">✓</span> ›</div>
         </div>
       </div>
+
       <h3 class="seccion-titulo">Ubicación y domicilio</h3>
       <div class="card">
         <div class="item-menu" onclick="abrirVista('vistaDirecciones')">
@@ -549,6 +594,7 @@
       document.getElementById('txtNombreCompleto').textContent = nombreComp;
       document.getElementById('txtDni').textContent = u.dni || 'Sin cargar';
       document.getElementById('txtEmail').textContent = u.email || '';
+
       const dirPrincipal = estadoPerfil.direcciones[0];
       const txtUbi = document.getElementById('txtUbicacionPrincipal');
       const txtUbiSub = document.getElementById('txtUbicacionSub');
@@ -563,6 +609,7 @@
         txtUbiSub.textContent = 'Tocá para agregar o editar tu ubicación de entrega';
         checkUbi.style.display = 'none';
       }
+
       // Render tarjetas
       const contTarjetas = document.getElementById('listaTarjetas');
       if (!estadoPerfil.tarjetas.length) {
@@ -619,7 +666,7 @@
         contCompras.innerHTML = `
           <div class="bloque-item" style="flex-direction:column;align-items:flex-start;">
             <p style="color:#6b7280;margin-bottom:10px;">Todavía no realizaste ninguna compra.</p>
-            <a href="/catalogo.html" class="btn-primario" style="text-decoration:none;display:inline-block;">Explorar productos</a>
+            <a href="/catalogo" class="btn-primario" style="text-decoration:none;display:inline-block;">Explorar productos</a>
           </div>`;
       } else {
         const etiquetasEstado = {
@@ -642,7 +689,7 @@
             : 'Retiro en el local';
 
           const itemsHtml = (c.items || []).map(it => {
-            const hrefProd = it.producto_id ? `/producto.html?id=${encodeURIComponent(it.producto_id)}` : '/catalogo.html';
+            const hrefProd = it.producto_id ? `/producto?id=${encodeURIComponent(it.producto_id)}` : '/catalogo';
             const fotoSrc = encodeURI(String(it.imagen || 'img/Logo.png').replace(/^\/+/, ''));
             const precioUnit = Number(it.precio_unitario || 0).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
             const subtotalIt = Number(it.subtotal || 0).toLocaleString('es-AR', { style: 'currency', currency: 'ARS' });
@@ -673,7 +720,7 @@
               </div>
               <div>${itemsHtml}</div>
               <div class="pedido-pie">
-                <a href="/confirmacion.html?pedido=${encodeURIComponent(c.id)}&token=${encodeURIComponent(c.token_acceso)}" class="btn-link" style="padding:0;">Ver comprobante</a>
+                <a href="/confirmacion?pedido=${encodeURIComponent(c.id)}&token=${encodeURIComponent(c.token_acceso)}" class="btn-link" style="padding:0;">Ver comprobante</a>
                 <div>Total pagado: <strong style="color:#111827;">${totalPedido}</strong></div>
               </div>
             </div>
@@ -819,7 +866,6 @@
       if (res.ok) { mostrarMensaje('Dirección eliminada.', 'ok'); cargarPerfil(); }
     }
 
-    cargarPerfil();
     function toggleConfirmarBorrado(forzarEstado = null) {
       const caja = document.getElementById('cajaConfirmarBorrado');
       const inputPass = document.getElementById('passBorrarCuenta');
