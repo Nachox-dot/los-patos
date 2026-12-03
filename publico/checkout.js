@@ -20,6 +20,7 @@ let resumen = null;
 let ultimaSolicitud = 0;
 let ultimaEntrega = 'retiro';
 
+const pago = () => form.elements.pago.value;
 const entrega = () => form.elements.entrega.value;
 
 // Crear la fila del descuento en el resumen
@@ -54,6 +55,14 @@ function mostrarResumen(datos) {
   }
 
   $('total').textContent = peso(datos.total);
+}
+
+function actualizarPanelesPago() {
+  $('panel-mercadopago').hidden = pago() !== 'mercadopago';
+  $('panel-transferencia').hidden = pago() !== 'transferencia';
+  $('confirmar').textContent = pago() === 'mercadopago'
+    ? 'Ir a pagar con Mercado Pago'
+    : 'Confirmar compra';
 }
 
 // Autocompletar datos del usuario con sesión iniciada
@@ -135,6 +144,7 @@ async function actualizarResumen() {
 function update(evento) {
   $('direccion-box').hidden = entrega() !== 'domicilio';
   form.elements.direccion.required = entrega() === 'domicilio';
+  actualizarPanelesPago();
 
   if (!evento || entrega() !== ultimaEntrega) {
     ultimaEntrega = entrega();
@@ -146,6 +156,7 @@ form.addEventListener('change', update);
 
 async function cargar() {
   $('confirmar').disabled = true;
+  actualizarPanelesPago();
   await autocompletarCliente();
 
   try {
@@ -212,7 +223,6 @@ form.addEventListener('submit', async evento => {
   try {
     const datosFormulario = new FormData(form);
     const body = Object.fromEntries(datosFormulario.entries());
-    body.pago = 'transferencia';
 
     const respuesta = await fetch('/api/pedidos', {
       method: 'POST',
@@ -227,6 +237,12 @@ form.addEventListener('submit', async evento => {
 
     if (!respuesta.ok) {
       throw new Error(datos.error || 'No se pudo confirmar el pedido');
+    }
+
+    // Si eligió Mercado Pago, redirigir al Checkout Pro de prueba
+    if (datos.init_point) {
+      window.location.href = datos.init_point;
+      return;
     }
 
     window.location.href =
