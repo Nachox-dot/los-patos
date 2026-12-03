@@ -804,6 +804,62 @@
     }
 
     cargarPerfil();
+    function toggleConfirmarBorrado(forzarEstado = null) {
+      const caja = document.getElementById('cajaConfirmarBorrado');
+      const inputPass = document.getElementById('passBorrarCuenta');
+      if (!caja) return;
+
+      const abrir = typeof forzarEstado === 'boolean' ? forzarEstado : !caja.classList.contains('abierta');
+      caja.classList.toggle('abierta', abrir);
+
+      if (abrir) {
+        if (inputPass) {
+          inputPass.value = '';
+          inputPass.focus();
+        }
+        if (window.activarOjos) window.activarOjos();
+      } else if (inputPass) {
+        inputPass.value = '';
+      }
+    }
+
+    async function ejecutarBorradoCuenta() {
+      const inputPass = document.getElementById('passBorrarCuenta');
+      const btnConfirmar = document.getElementById('btnConfirmarBorrado');
+      const passwordActual = inputPass ? inputPass.value : '';
+
+      if (!passwordActual) {
+        mostrarMensaje('Ingresá tu contraseña actual para borrar la cuenta.', 'err');
+        if (inputPass) inputPass.focus();
+        return;
+      }
+
+      if (btnConfirmar) btnConfirmar.disabled = true;
+
+      try {
+        const res = await fetch('/api/perfil', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ passwordActual })
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok || !data.ok) {
+          mostrarMensaje(data.mensaje || data.error || 'No se pudo borrar la cuenta.', 'err');
+          if (btnConfirmar) btnConfirmar.disabled = false;
+          return;
+        }
+
+        window.location.href = '/';
+      } catch (err) {
+        mostrarMensaje('Error de red al intentar borrar la cuenta.', 'err');
+        if (btnConfirmar) btnConfirmar.disabled = false;
+      }
+    }
+
+    if (window.activarOjos) window.activarOjos();
+    cargarPerfil();
   </script>
 </body>
 </html>
