@@ -1,365 +1,75 @@
-(async function verificarSesionCheckout() {
-  const res = await fetch('/api/yo', { credentials: 'same-origin' });
-  if (!res.ok) {
-    window.location.href = '/login';
-  }
-})();
-
-const $ = id => document.getElementById(id);
-
-const peso = n => Number(n).toLocaleString('es-AR', {
-  style: 'currency',
-  currency: 'ARS'
-});
-
-const form = $('checkout-form');
-
-let cart = null;
-let processing = false;
-let resumen = null;
-let ultimaSolicitud = 0;
-let tarjetasGuardadas = [];
-let ultimaEntrega = 'retiro';
-
-const pago = () => form.elements.pago.value;
-const entrega = () => form.elements.entrega.value;
-
-function tarjetaSeleccionada() {
-  const marcada = form.querySelector('input[name="tarjeta_id"]:checked');
-  return marcada ? marcada.value : 'nueva';
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600&display=swap');
+:root{--ink:#21462f;--green:#209d5a;--muted:#728176;--line:#e1e8df;--paper:#fbfcfa;--wash:#f3f6f1}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:15px 'DM Sans',Arial,sans-serif;background:#fff}
+a{color:inherit;text-decoration:none}
+.site-header{min-height:72px;padding:18px max(24px,calc((100vw - 1130px)/2));display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line)}
+.site-header nav{display:flex;gap:25px;color:#526b57;font-size:13px}
+.brand{font-size:23px;font-weight:700;letter-spacing:-.7px}
+.brand span{color:var(--green)}
+.checkout-shell{max-width:1100px;margin:60px auto 90px;padding:0 22px}
+.eyebrow{font-size:11px;letter-spacing:2px;font-weight:700;color:var(--green)}
+h1{font-size:clamp(31px,4vw,44px);margin:10px 0 12px;letter-spacing:-1.3px}
+h2{font-size:19px;margin:0 0 20px}
+h3{font-size:15px}
+.intro{color:var(--muted);margin-bottom:40px}
+.checkout-columns{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr);gap:42px;align-items:start}
+.form-panel section{padding:25px 0;border-top:1px solid var(--line)}
+.choice{display:flex;align-items:flex-start;gap:12px;margin:12px 0;cursor:pointer;line-height:1.4}
+.choice input{accent-color:var(--green);width:17px;height:17px;margin-top:3px;flex-shrink:0}
+.choice span{font-weight:600}
+.choice small{display:block;font-weight:400;color:var(--muted);font-size:12px;margin-top:4px}
+.delivery-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.choice-box{border:1px solid var(--line);border-radius:8px;padding:15px;margin:10px 0;background:#fff}
+.delivery-options .choice-box{margin:0}
+.choice-box:has(input:checked){background:var(--wash);border-color:var(--green)}
+.payment-panel{margin:0 0 14px;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+.panel-subtitle{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--ink)}
+.saved-cards{display:grid;gap:8px;margin-bottom:14px}
+.saved-card-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer;font-size:13px}
+.saved-card-item:has(input:checked){background:var(--wash);border-color:var(--green)}
+.saved-card-item input{accent-color:var(--green);width:16px;height:16px;flex-shrink:0}
+.saved-card-item small{display:block;color:var(--muted);font-size:12px}
+.card-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.card-fields.single-field{grid-template-columns:minmax(0,220px);margin-top:6px}
+.card-fields label{font-size:13px;font-weight:600}
+.card-fields .wide{grid-column:1/-1}
+.card-fields input,.card-fields select{display:block;width:100%;border:1px solid #ced8ce;border-radius:6px;margin-top:6px;padding:10px 12px;color:var(--ink);font:inherit;background:#fff}
+.save-card-check{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--ink);cursor:pointer;margin-top:4px}
+.save-card-check input{width:16px;height:16px;margin:0;accent-color:var(--green)}
+.transfer-info{font-size:13px;color:#526b57;line-height:1.5}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.fields label{font-size:13px;font-weight:600}
+.fields label:first-child,.fields .wide,#direccion-box{grid-column:1/-1}
+.fields input,.fields textarea{display:block;width:100%;border:1px solid #ced8ce;border-radius:6px;margin-top:8px;padding:12px;color:var(--ink);font:inherit;outline-offset:2px}
+.fields textarea{resize:vertical}
+.primary{background:#25c477;color:white;font:700 14px 'DM Sans',sans-serif;border:0;border-radius:6px;padding:15px 23px;cursor:pointer;display:inline-block;text-align:center;min-width:190px}
+.primary:hover{background:#1ba75f}
+.primary:disabled{background:#a9cbb7;cursor:not-allowed}
+.disclaimer,.summary-note{color:var(--muted);font-size:12px;line-height:1.5}
+.status{color:#b13c2d;min-height:20px}
+.summary-panel{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:26px;position:sticky;top:24px}
+.items{border-bottom:1px solid var(--line);margin-bottom:15px}
+.order-item{display:flex;justify-content:space-between;gap:15px;padding:14px 0;border-top:1px solid var(--line)}
+.order-item strong{font-size:14px}
+.order-item small{display:block;margin-top:5px;color:var(--muted);font-size:12px}
+.sum-row{display:flex;justify-content:space-between;gap:12px;padding:10px 0}
+.sum-row.total{font-size:21px;border-top:1px solid var(--line);margin-top:12px;padding-top:19px}
+.confirmation-shell{max-width:750px;margin:65px auto 90px;padding:0 22px;text-align:center}
+.success-symbol{width:58px;height:58px;border-radius:50%;background:#e4f5e9;color:#168647;font-size:31px;line-height:58px;margin:0 auto 15px}
+.confirmation-shell>p{color:var(--muted)}
+.confirmation-shell .order-number{color:var(--ink);font-size:14px}
+.receipt{border:1px solid var(--line);border-radius:8px;padding:25px;margin:25px 0;text-align:left}
+.receipt h2{margin-bottom:10px}
+.two-cols{display:grid;grid-template-columns:1fr 1fr;gap:25px}
+.two-cols p{overflow-wrap:anywhere;color:#637568;font-size:13px}
+.continue{margin-top:15px}
+footer{text-align:center;border-top:1px solid var(--line);padding:25px;color:var(--muted);font-size:12px}
+@media(max-width:760px){
+  .checkout-shell{margin-top:35px}
+  .checkout-columns{grid-template-columns:1fr;gap:25px}
+  .summary-panel{position:static;grid-row:1}
+  .delivery-options,.fields,.card-fields,.two-cols{grid-template-columns:1fr}
+  .site-header nav{gap:12px}
+  .primary{width:100%}
 }
-
-// Crear la fila del descuento en el resumen
-const filaDescuento = document.createElement('div');
-filaDescuento.className = 'sum-row';
-filaDescuento.hidden = true;
-
-const etiquetaDescuento = document.createElement('span');
-etiquetaDescuento.textContent = 'Primera compra (10% OFF)';
-etiquetaDescuento.style.color = '#20834c';
-
-const valorDescuento = document.createElement('strong');
-valorDescuento.id = 'descuento';
-valorDescuento.style.color = '#20834c';
-
-filaDescuento.append(etiquetaDescuento, valorDescuento);
-
-const filaEnvio = $('envio').closest('.sum-row');
-filaEnvio.before(filaDescuento);
-
-function mostrarResumen(datos) {
-  resumen = datos;
-
-  $('subtotal').textContent = peso(datos.subtotal);
-  $('envio').textContent = datos.envio > 0 ? peso(datos.envio) : 'Gratis';
-
-  if (datos.descuento > 0) {
-    filaDescuento.hidden = false;
-    valorDescuento.textContent = '- ' + peso(datos.descuento);
-  } else {
-    filaDescuento.hidden = true;
-  }
-
-  $('total').textContent = peso(datos.total);
-}
-
-function renderizarTarjetasGuardadas() {
-  const caja = $('tarjetas-guardadas-box');
-  const lista = $('tarjetas-guardadas-list');
-  lista.replaceChildren();
-
-  if (!tarjetasGuardadas.length) {
-    caja.hidden = true;
-    return;
-  }
-
-  caja.hidden = false;
-
-  tarjetasGuardadas.forEach((t, idx) => {
-    const label = document.createElement('label');
-    label.className = 'saved-card-item';
-
-    const radio = document.createElement('input');
-    radio.type = 'radio';
-    radio.name = 'tarjeta_id';
-    radio.value = String(t.id);
-    if (idx === 0) radio.checked = true;
-
-    const texto = document.createElement('span');
-    const tipoTexto = t.tipo === 'credito' ? 'Crédito' : 'Débito';
-    const titulo = document.createElement('strong');
-    titulo.textContent = `${t.alias_banco} (${tipoTexto}) •••• ${t.ultimos_4}`;
-
-    const sub = document.createElement('small');
-    sub.textContent = `Titular: ${t.titular} · Vence ${t.vencimiento}`;
-
-    texto.append(titulo, sub);
-    label.append(radio, texto);
-    lista.append(label);
-  });
-
-  const labelNueva = document.createElement('label');
-  labelNueva.className = 'saved-card-item';
-
-  const radioNueva = document.createElement('input');
-  radioNueva.type = 'radio';
-  radioNueva.name = 'tarjeta_id';
-  radioNueva.value = 'nueva';
-
-  const spanNueva = document.createElement('span');
-  const strongNueva = document.createElement('strong');
-  strongNueva.textContent = '+ Usar otra tarjeta';
-  spanNueva.append(strongNueva);
-
-  labelNueva.append(radioNueva, spanNueva);
-  lista.append(labelNueva);
-}
-
-function actualizarCamposTarjeta() {
-  const esTarjeta = pago() === 'tarjeta';
-  $('panel-tarjeta').hidden = !esTarjeta;
-  $('panel-transferencia').hidden = pago() !== 'transferencia';
-
-  const usarNueva = !tarjetasGuardadas.length || tarjetaSeleccionada() === 'nueva';
-
-  $('nueva-tarjeta-box').hidden = !esTarjeta || !usarNueva;
-  $('cvv-guardada-box').hidden = !esTarjeta || usarNueva;
-
-  const camposNueva = [
-    $('tarjeta-banco'),
-    $('tarjeta-numero'),
-    $('tarjeta-titular'),
-    $('tarjeta-vencimiento'),
-    $('tarjeta-cvv')
-  ];
-
-  for (const campo of camposNueva) {
-    campo.required = esTarjeta && usarNueva;
-    campo.disabled = !esTarjeta || !usarNueva;
-  }
-
-  $('tarjeta-tipo').disabled = !esTarjeta || !usarNueva;
-  $('guardar-tarjeta').disabled = !esTarjeta || !usarNueva;
-
-  $('cvv-guardada').required = esTarjeta && !usarNueva;
-  $('cvv-guardada').disabled = !esTarjeta || usarNueva;
-}
-
-// Autocompletar datos del usuario y cargar sus tarjetas guardadas
-async function autocompletarCliente() {
-  try {
-    const res = await fetch('/api/perfil', { credentials: 'same-origin' });
-    if (!res.ok) return;
-    const datos = await res.json();
-    const usuario = datos.usuario || {};
-
-    const nombreCompleto = [usuario.nombre, usuario.apellido]
-      .filter(Boolean)
-      .join(' ')
-      .trim();
-
-    if (nombreCompleto && !form.elements.cliente.value) {
-      form.elements.cliente.value = nombreCompleto;
-    }
-    if (usuario.email && !form.elements.email.value) {
-      form.elements.email.value = usuario.email;
-    }
-    if (usuario.telefono && !form.elements.telefono.value) {
-      form.elements.telefono.value = usuario.telefono;
-    }
-
-    if (Array.isArray(datos.direcciones) && datos.direcciones.length && !form.elements.direccion.value) {
-      const d = datos.direcciones[0];
-      const partes = [
-        `${d.calle} ${d.numero || ''}`.trim(),
-        d.piso_depto || '',
-        d.ciudad || '',
-        d.provincia || ''
-      ].filter(Boolean);
-      form.elements.direccion.value = partes.join(', ');
-    }
-
-    tarjetasGuardadas = Array.isArray(datos.tarjetas) ? datos.tarjetas : [];
-    renderizarTarjetasGuardadas();
-    actualizarCamposTarjeta();
-  } catch {
-    actualizarCamposTarjeta();
-  }
-}
-
-// Formato automático de número y vencimiento de tarjeta
-$('tarjeta-numero').addEventListener('input', (e) => {
-  const soloDigitos = e.target.value.replace(/\D/g, '').slice(0, 16);
-  e.target.value = soloDigitos.replace(/(.{4})/g, '$1 ').trim();
-});
-
-$('tarjeta-vencimiento').addEventListener('input', (e) => {
-  const soloDigitos = e.target.value.replace(/\D/g, '').slice(0, 6);
-  e.target.value = soloDigitos.length > 2
-    ? `${soloDigitos.slice(0, 2)}/${soloDigitos.slice(2)}`
-    : soloDigitos;
-});
-
-async function actualizarResumen() {
-  if (!cart?.items?.length) return;
-
-  const solicitud = ++ultimaSolicitud;
-  $('confirmar').disabled = true;
-
-  try {
-    const respuesta = await fetch(
-      '/api/checkout/resumen?entrega=' + encodeURIComponent(entrega()),
-      { credentials: 'same-origin' }
-    );
-
-    const datos = await respuesta.json();
-
-    if (!respuesta.ok) {
-      if (respuesta.status === 401) {
-        throw new Error('Iniciá sesión o registrate para confirmar tu compra.');
-      }
-      throw new Error(datos.error || 'No se pudo calcular el total.');
-    }
-
-    if (solicitud !== ultimaSolicitud) return;
-
-    mostrarResumen(datos);
-    $('mensaje').textContent = '';
-
-    if (!processing) {
-      $('confirmar').disabled = false;
-    }
-  } catch (error) {
-    if (solicitud !== ultimaSolicitud) return;
-
-    resumen = null;
-    $('mensaje').textContent = error.message;
-    $('confirmar').disabled = true;
-  }
-}
-
-function update(evento) {
-  if (pago() === 'efectivo' && entrega() === 'domicilio') {
-    form.elements.pago.value = 'transferencia';
-  }
-
-  $('direccion-box').hidden = entrega() !== 'domicilio';
-  form.elements.direccion.required = entrega() === 'domicilio';
-
-  actualizarCamposTarjeta();
-
-  if (!evento || entrega() !== ultimaEntrega) {
-    ultimaEntrega = entrega();
-    actualizarResumen();
-  }
-}
-
-form.addEventListener('change', update);
-
-async function cargar() {
-  $('confirmar').disabled = true;
-  actualizarCamposTarjeta();
-  await autocompletarCliente();
-
-  try {
-    const respuesta = await fetch('/api/carrito', {
-      credentials: 'same-origin'
-    });
-
-    const datos = await respuesta.json();
-
-    if (!respuesta.ok) {
-      throw new Error(datos.error || 'No se pudo cargar el carrito');
-    }
-
-    cart = datos;
-
-    if (!datos.items?.length) {
-      $('mensaje').textContent =
-        'Tu carrito está vacío. Elegí un producto antes de confirmar.';
-      return;
-    }
-
-    const lista = $('items');
-    lista.replaceChildren();
-
-    for (const item of datos.items) {
-      const elemento = document.createElement('div');
-      elemento.className = 'order-item';
-
-      const info = document.createElement('div');
-
-      const nombre = document.createElement('strong');
-      nombre.textContent = `${item.nombre} ×${item.cantidad}`;
-
-      const variante = document.createElement('small');
-      variante.textContent = item.nombre_variante || 'Variante única';
-
-      info.append(nombre, variante);
-
-      const importe = document.createElement('strong');
-      importe.textContent = peso(item.subtotal);
-
-      elemento.append(info, importe);
-      lista.append(elemento);
-    }
-
-    ultimaEntrega = entrega();
-    await actualizarResumen();
-  } catch (error) {
-    $('mensaje').textContent = error.message;
-  }
-}
-
-form.addEventListener('submit', async evento => {
-  evento.preventDefault();
-
-  if (processing || !cart?.items?.length || !resumen) {
-    return;
-  }
-
-  processing = true;
-  $('confirmar').disabled = true;
-  $('mensaje').textContent = '';
-
-  try {
-    const datosFormulario = new FormData(form);
-    const body = Object.fromEntries(datosFormulario.entries());
-
-    if (pago() === 'tarjeta') {
-      const sel = tarjetaSeleccionada();
-      body.tarjeta_id = sel;
-      if (sel !== 'nueva') {
-        body.tarjeta_cvv = $('cvv-guardada').value.trim();
-      } else {
-        body.tarjeta_numero = $('tarjeta-numero').value.replace(/\D/g, '');
-        body.guardar_tarjeta = $('guardar-tarjeta').checked;
-      }
-    }
-
-    const respuesta = await fetch('/api/pedidos', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(body)
-    });
-
-    const datos = await respuesta.json().catch(() => ({}));
-
-    if (!respuesta.ok) {
-      throw new Error(datos.error || 'No se pudo confirmar el pedido');
-    }
-
-    window.location.href =
-      `confirmacion.html?pedido=${encodeURIComponent(datos.numero)}` +
-      `&token=${encodeURIComponent(datos.token)}`;
-  } catch (error) {
-    $('mensaje').textContent = error.message;
-    processing = false;
-    await actualizarResumen();
-  }
-});
-
-cargar();
