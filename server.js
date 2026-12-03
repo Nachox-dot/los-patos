@@ -1059,10 +1059,8 @@ function capitalizarTexto(cadena) {
 }
 
 function etiquetaPago(pago, detallePago) {
-  if (pago === 'tarjeta') {
-    return detallePago
-      ? `Tarjeta de crédito / débito (${detallePago})`
-      : 'Tarjeta de crédito / débito';
+  if (pago === 'mercadopago') {
+    return detallePago || 'Mercado Pago (Checkout Pro)';
   }
   if (pago === 'transferencia') {
     return 'Transferencia bancaria / Billetera virtual';
@@ -1780,94 +1778,6 @@ app.delete('/api/perfil/direcciones/:id', exigirUsuarioLogueado, async (req, res
   }
 });
 
-app.delete('/api/perfil', exigirUsuarioLogueado, async (req, res) => {
-  const usuarioId = req.session.usuario_id;
-  const passwordActual = typeof req.body?.passwordActual === 'string' ? req.body.passwordActual : '';
-
-  if (!passwordActual) {
-    return res.status(400).json({
-      error: 'Debés ingresar tu contraseña actual para confirmar la eliminación de la cuenta.'
-    });
-  }
-
-  let conexion;
-  try {
-    conexion = await poolConexiones.getConnection();
-    await conexion.beginTransaction();
-
-    const [filas] = await conexion.query(
-      'SELECT id, rol, password_hash FROM usuarios WHERE id = ? FOR UPDATE',
-      [usuarioId]
-    );
-
-    if (!filas.length) {
-      await conexion.rollback();
-      return res.status(404).json({ error: 'Usuario no encontrado.' });
-    }
-
-    const usuario = filas[0];
-
-    if (!usuario.password_hash || !usuario.password_hash.includes(':') || !(await claveCorrecta(passwordActual, usuario.password_hash))) {
-      await conexion.rollback();
-      return res.status(401).json({ error: 'La contraseña actual es incorrecta.' });
-    }
-
-    if (usuario.rol === 'admin') {
-      const [[conteoAdmins]] = await conexion.query(
-        `SELECT COUNT(*) AS total FROM usuarios WHERE rol = 'admin' AND activo = 1 AND id <> ?`,
-        [usuarioId]
-      );
-      if (Number(conteoAdmins.total) === 0) {
-        await conexion.rollback();
-        return res.status(400).json({
-          error: 'No podés eliminar la única cuenta de administrador activa del sistema.'
-        });
-      }
-      await conexion.query('DELETE FROM permisos_staff WHERE usuario_id = ?', [usuarioId]);
-    }
-
-    await conexion.query('DELETE FROM tarjetas_usuario WHERE usuario_id = ?', [usuarioId]);
-    await conexion.query('DELETE FROM direcciones WHERE usuario_id = ?', [usuarioId]);
-
-    const emailAnonimo = `eliminado_${usuarioId}_${Date.now()}@eliminado.local`;
-    await conexion.query(
-      `UPDATE usuarios
-          SET nombre = 'Cuenta eliminada',
-              apellido = '',
-              email = ?,
-              telefono = '',
-              password_hash = NULL,
-              dni = NULL,
-              foto_perfil = NULL,
-              codigo_verificacion = NULL,
-              rol = 'cliente',
-              activo = 0,
-              actualizado_en = NOW()
-        WHERE id = ?`,
-      [emailAnonimo, usuarioId]
-    );
-
-    await conexion.commit();
-
-    req.session.destroy((err) => {
-      if (err) {
-        console.error('Error al destruir sesión tras borrar cuenta:', err);
-      }
-      res.clearCookie('connect.sid');
-      return res.json({
-        mensaje: 'Tu cuenta fue eliminada correctamente.'
-      });
-    });
-  } catch (error) {
-    if (conexion) {
-      await conexion.rollback().catch(() => {});
-    }
-    console.error('Error en DELETE /api/perfil:', error);
-    return res.status(500).json({ error: 'Ocurrió un error al intentar borrar la cuenta.' });
-  } finally {
-    if (conexion) conexion.release();
-  }
-});
 // ---------- CATEGORÍAS ----------
 
 app.get('/api/categorias', async (req, res) => {
@@ -2422,8 +2332,15 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
     });
   }
 
-  if (b.pago !== 'transferencia' || !['retiro', 'domicilio'].includes(b.entrega)) {
+  if (!['mercadopago', 'transferencia'].includes(b.pago) || !['retiro', 'domicilio'].includes(b.entrega)) {
     return res.status(400).json({ error: 'Seleccioná un método de pago y de entrega válidos.' });
+  }
+
+  const mpAccessToken = (process.env.MP_ACCESS_TOKEN || '').trim();
+  if (b.pago === 'mercadopago' && !mpAccessToken) {
+    return res.status(500).json({
+      error: 'Falta configurar MP_ACCESS_TOKEN en las variables de entorno (.env / Render).'
+    });
   }
 
   if (b.entrega === 'domicilio' && (!valido(b.direccion, 240) || !regexCalle.test(b.direccion.trim()))) {
@@ -2457,7 +2374,9 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
       throw Object.assign(new Error('Usuario no encontrado.'), { http: 401 });
     }
 
-    const detallePago = 'Transferencia bancaria / Billetera virtual';
+    const detallePago = b.pago === 'mercadopago'
+      ? 'Mercado Pago (Pendiente de acreditación)'
+      : 'Transferencia bancaria / Billetera virtual';
 
     const items = [];
 
@@ -2567,7 +2486,65 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
       console.error('No se pudo enviar el comprobante por email:', err);
     });
 
-    res.status(201).json({ numero: result.insertId, token, subtotal, descuento, envio, total });
+    let initPoint = null;
+
+    if (b.pago === 'mercadopago') {
+      const baseUrl = (process.env.URL_BASE || 'https://los-patos.onrender.com').replace(/\/+$/, '');
+      const urlConfirmacion = `${baseUrl}/confirmacion?pedido=${encodeURIComponent(result.insertId)}&token=${encodeURIComponent(token)}`;
+
+      const preferenciaBody = {
+        items: [
+          {
+            id: String(result.insertId),
+            title: `Pedido #${result.insertId} - Los Patos`,
+            quantity: 1,
+            currency_id: 'ARS',
+            unit_price: Number(total)
+          }
+        ],
+        payer: {
+          name: clienteFormateado,
+          email: emailLimpio
+        },
+        external_reference: String(result.insertId),
+        back_urls: {
+          success: `${urlConfirmacion}&mp_status=approved`,
+          pending: `${urlConfirmacion}&mp_status=pending`,
+          failure: `${urlConfirmacion}&mp_status=failure`
+        },
+        auto_return: 'approved',
+        notification_url: `${baseUrl}/api/webhooks/mercadopago`
+      };
+
+      const mpRes = await fetch('https://api.mercadopago.com/checkout/preferences', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${mpAccessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(preferenciaBody)
+      });
+
+      const mpData = await mpRes.json().catch(() => ({}));
+      if (!mpRes.ok || (!mpData.init_point && !mpData.sandbox_init_point)) {
+        console.error('Error creando preferencia de Mercado Pago:', mpData);
+        return res.status(502).json({
+          error: 'Tu pedido se registró, pero no se pudo iniciar Mercado Pago. Revisá tu MP_ACCESS_TOKEN.'
+        });
+      }
+
+      initPoint = mpData.init_point || mpData.sandbox_init_point;
+    }
+
+    res.status(201).json({
+      numero: result.insertId,
+      token,
+      subtotal,
+      descuento,
+      envio,
+      total,
+      init_point: initPoint
+    });
 
   } catch (error) {
     if (conexion && !confirmada) {
@@ -2619,6 +2596,50 @@ app.get('/api/pedidos/:numero', async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'No se pudo consultar el pedido.' });
+  }
+});
+
+// ---------- WEBHOOK DE MERCADO PAGO ----------
+
+app.post('/api/webhooks/mercadopago', async (req, res) => {
+  res.sendStatus(200);
+
+  try {
+    const mpAccessToken = (process.env.MP_ACCESS_TOKEN || '').trim();
+    if (!mpAccessToken) return;
+
+    const tipo = req.body?.type || req.query?.type || req.query?.topic;
+    const paymentId = req.body?.data?.id || req.query?.['data.id'] || req.query?.id;
+
+    if (tipo !== 'payment' || !paymentId) return;
+
+    const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+      headers: { 'Authorization': `Bearer ${mpAccessToken}` }
+    });
+
+    if (!mpRes.ok) return;
+    const pagoData = await mpRes.json();
+
+    const pedidoId = Number(pagoData.external_reference);
+    if (!Number.isSafeInteger(pedidoId) || pedidoId <= 0) return;
+
+    if (pagoData.status === 'approved') {
+      await poolConexiones.query(
+        `UPDATE pedidos_web
+         SET estado = 'confirmado', detalle_pago = ?
+         WHERE id = ?`,
+        [`Mercado Pago (Aprobado #${paymentId})`, pedidoId]
+      );
+    } else if (pagoData.status === 'rejected' || pagoData.status === 'cancelled') {
+      await poolConexiones.query(
+        `UPDATE pedidos_web
+         SET estado = 'cancelado', detalle_pago = ?
+         WHERE id = ?`,
+        [`Mercado Pago (${pagoData.status} #${paymentId})`, pedidoId]
+      );
+    }
+  } catch (error) {
+    console.error('Error procesando webhook de Mercado Pago:', error);
   }
 });
 
