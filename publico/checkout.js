@@ -29,6 +29,20 @@ function tarjetaSeleccionada() {
   return marcada ? marcada.value : 'nueva';
 }
 
+function detectarMarcaTarjeta(numero) {
+  const limpio = String(numero || '').replace(/\D/g, '');
+  if (!limpio) return '';
+
+  if (/^4/.test(limpio)) return 'Visa';
+  if (/^(5[1-5]|222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)/.test(limpio)) return 'Mastercard';
+  if (/^3[47]/.test(limpio)) return 'American Express';
+  if (/^589562/.test(limpio)) return 'Naranja';
+  if (/^(6042|6043|6044|589657)/.test(limpio)) return 'Cabal';
+  if (/^(50|5[6-9]|6\d)/.test(limpio)) return 'Maestro';
+
+  return 'Otra tarjeta';
+}
+
 // Crear la fila del descuento en el resumen
 const filaDescuento = document.createElement('div');
 filaDescuento.className = 'sum-row';
@@ -187,10 +201,11 @@ async function autocompletarCliente() {
   }
 }
 
-// Formato automático de número y vencimiento de tarjeta
+// Formato automático de número, detección de marca y vencimiento
 $('tarjeta-numero').addEventListener('input', (e) => {
   const soloDigitos = e.target.value.replace(/\D/g, '').slice(0, 16);
   e.target.value = soloDigitos.replace(/(.{4})/g, '$1 ').trim();
+  $('tarjeta-banco').value = detectarMarcaTarjeta(soloDigitos);
 });
 
 $('tarjeta-vencimiento').addEventListener('input', (e) => {
@@ -333,6 +348,7 @@ form.addEventListener('submit', async evento => {
         body.tarjeta_cvv = $('cvv-guardada').value.trim();
       } else {
         body.tarjeta_numero = $('tarjeta-numero').value.replace(/\D/g, '');
+        body.tarjeta_banco = $('tarjeta-banco').value.trim() || detectarMarcaTarjeta(body.tarjeta_numero);
         body.guardar_tarjeta = $('guardar-tarjeta').checked;
       }
     }
