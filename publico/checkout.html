@@ -18,7 +18,7 @@
 <main class="checkout-shell">
   <div class="eyebrow">ÚLTIMO PASO</div>
   <h1>Confirmar pedido</h1>
-  <p class="intro">Revisá tu compra y elegí cómo querés recibirla.</p>
+  <p class="intro">Revisá tu compra y elegí cómo querés pagar y recibirla.</p>
 
   <div class="checkout-columns">
     <form id="checkout-form" class="form-panel">
@@ -26,14 +26,26 @@
         <h2>1. Método de pago</h2>
 
         <label class="choice choice-box">
-          <input type="radio" name="pago" value="transferencia" checked>
+          <input type="radio" name="pago" value="mercadopago" checked>
+          <span>
+            Mercado Pago (Tarjetas, débito o dinero en cuenta)
+            <small>Te redirigimos al Checkout de prueba de Mercado Pago para completar el pago.</small>
+          </span>
+        </label>
+
+        <div id="panel-mercadopago" class="payment-panel transfer-info">
+          Al tocar <strong>Confirmar compra</strong> se abrirá la pantalla segura de Mercado Pago (modo prueba).
+        </div>
+
+        <label class="choice choice-box">
+          <input type="radio" name="pago" value="transferencia">
           <span>
             Transferencia bancaria / Billetera virtual
             <small>Pagá por CBU, Alias, Mercado Pago, MODO o Ualá luego de confirmar.</small>
           </span>
         </label>
 
-        <div id="panel-transferencia" class="payment-panel transfer-info">
+        <div id="panel-transferencia" class="payment-panel transfer-info" hidden>
           Al confirmar el pedido te mostraremos el comprobante con los datos para transferir desde tu banco o billetera virtual.
         </div>
       </section>
@@ -80,7 +92,7 @@
 
       <p class="status" id="mensaje" role="alert"></p>
       <button type="submit" class="primary" id="confirmar" disabled>Confirmar compra</button>
-      <p class="disclaimer">La confirmación registra el pedido. No realiza ningún cobro automático.</p>
+      <p class="disclaimer">Si elegís Mercado Pago serás redirigido a la pasarela en modo prueba.</p>
     </form>
 
     <aside class="summary-panel">
