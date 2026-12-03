@@ -42,6 +42,8 @@ async function inicializarTablasInternas() {
   try {
     await poolConexiones.query(`ALTER TABLE usuarios ADD COLUMN dni VARCHAR(20) NULL`).catch(() => {});
     await poolConexiones.query(`ALTER TABLE usuarios ADD COLUMN foto_perfil LONGTEXT NULL`).catch(() => {});
+    await poolConexiones.query(`ALTER TABLE pedidos_web MODIFY COLUMN pago VARCHAR(40) NOT NULL DEFAULT 'transferencia'`).catch(() => {});
+    await poolConexiones.query(`ALTER TABLE pedidos_web ADD COLUMN detalle_pago VARCHAR(255) NULL`).catch(() => {});
 
     await poolConexiones.query(`
       CREATE TABLE IF NOT EXISTS permisos_staff (
@@ -634,7 +636,7 @@ app.get(
   async (req, res) => {
     try {
       const [pedidos] = await poolConexiones.query(
-        `SELECT id, cliente, email, telefono, entrega, direccion, pago, total, estado, creado_en
+        `SELECT id, cliente, email, telefono, entrega, direccion, pago, detalle_pago, total, estado, creado_en
          FROM pedidos_web
          ORDER BY id DESC
          LIMIT 50`
@@ -1056,6 +1058,18 @@ function capitalizarTexto(cadena) {
     .replace(/(^|\s)\S/g, (letra) => letra.toUpperCase());
 }
 
+function etiquetaPago(pago, detallePago) {
+  if (pago === 'tarjeta') {
+    return detallePago
+      ? `Tarjeta de crédito / débito (${detallePago})`
+      : 'Tarjeta de crédito / débito';
+  }
+  if (pago === 'transferencia') {
+    return 'Transferencia bancaria / Billetera virtual';
+  }
+  return 'Efectivo al retirar en el local';
+}
+
 const regexSoloLetras = /^(?!.*([A-Za-zÁÉÍÓÚáéíóúÑñ])\1\1)[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,100}$/;
 const regexEmail = /^(?=[^@]*[A-Za-z])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/;
 const regexTelefono = /^(?!.*(\d)\1{6})\+?[0-9]{8,15}$/;
@@ -1173,9 +1187,7 @@ async function enviarComprobantePedido(pedido) {
             <td style="padding: 10px 0; font-size: 18px; font-weight: bold; text-align: right; border-top: 2px solid #ddd;">${formatoMoneda(pedido.total)}</td>
           </tr>
         </table>
-        <p style="margin: 6px 0;"><strong>Método de pago:</strong> ${
-          pedido.pago === 'transferencia' ? 'Transferencia bancaria' : 'Efectivo al retirar en el local'
-        }</p>
+        <p style="margin: 6px 0;"><strong>Método de pago:</strong> ${etiquetaPago(pedido.pago, pedido.detalle_pago)}</p>
         <p style="margin: 6px 0;"><strong>Entrega:</strong> ${
           pedido.entrega === 'domicilio' ? `Envío a domicilio (${pedido.direccion})` : 'Retiro en el local'
         }</p>
@@ -1505,7 +1517,7 @@ app.get('/api/perfil', exigirUsuarioLogueado, async (req, res) => {
     );
 
     const [pedidos] = await poolConexiones.query(
-      `SELECT id, token_acceso, entrega, direccion, pago, subtotal, descuento, costo_envio, total, estado, creado_en
+      `SELECT id, token_acceso, entrega, direccion, pago, detalle_pago, subtotal, descuento, costo_envio, total, estado, creado_en
        FROM pedidos_web
        WHERE usuario_id = ?
        ORDER BY id DESC`,
@@ -2322,7 +2334,7 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
     });
   }
 
-  if (!['transferencia', 'efectivo'].includes(b.pago) || !['retiro', 'domicilio'].includes(b.entrega)) {
+  if (!['tarjeta', 'transferencia', 'efectivo'].includes(b.pago) || !['retiro', 'domicilio'].includes(b.entrega)) {
     return res.status(400).json({ error: 'Seleccioná un método de pago y de entrega.' });
   }
 
@@ -2359,6 +2371,56 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
 
     if (!usuarios.length) {
       throw Object.assign(new Error('Usuario no encontrado.'), { http: 401 });
+    }
+
+    let detallePago = null;
+
+    if (b.pago === 'tarjeta') {
+      const cvv = String(b.tarjeta_cvv || '').trim();
+      if (!/^\d{3,4}$/.test(cvv)) {
+        throw Object.assign(new Error('Ingresá un código de seguridad (CVV) válido de 3 o 4 dígitos.'), { http: 400 });
+      }
+
+      const tarjetaId = b.tarjeta_id && b.tarjeta_id !== 'nueva' ? Number(b.tarjeta_id) : null;
+
+      if (tarjetaId) {
+        if (!Number.isSafeInteger(tarjetaId) || tarjetaId <= 0) {
+          throw Object.assign(new Error('Tarjeta seleccionada inválida.'), { http: 400 });
+        }
+        const [tarjetas] = await conexion.query(
+          'SELECT alias_banco, ultimos_4, tipo FROM tarjetas_usuario WHERE id = ? AND usuario_id = ? LIMIT 1',
+          [tarjetaId, usuarioId]
+        );
+        if (!tarjetas.length) {
+          throw Object.assign(new Error('No encontramos la tarjeta seleccionada en tu perfil.'), { http: 404 });
+        }
+        const t = tarjetas[0];
+        detallePago = `${t.tipo === 'credito' ? 'Crédito' : 'Débito'} ${t.alias_banco} •••• ${t.ultimos_4}`;
+      } else {
+        const tipo = b.tarjeta_tipo === 'credito' ? 'credito' : 'debito';
+        const banco = String(b.tarjeta_banco || '').trim();
+        const numero = String(b.tarjeta_numero || '').replace(/\D/g, '');
+        const titular = String(b.tarjeta_titular || '').trim();
+        const vencimiento = String(b.tarjeta_vencimiento || '').trim();
+
+        if (!banco || banco.length > 80 || numero.length < 13 || numero.length > 19 || !titular || titular.length > 120 || !/^(0[1-9]|1[0-2])\/\d{4}$/.test(vencimiento)) {
+          throw Object.assign(new Error('Completá correctamente todos los datos de la tarjeta (vencimiento MM/AAAA).'), { http: 400 });
+        }
+
+        const ultimos4 = numero.slice(-4);
+        detallePago = `${tipo === 'credito' ? 'Crédito' : 'Débito'} ${banco} •••• ${ultimos4}`;
+
+        if (b.guardar_tarjeta === true || b.guardar_tarjeta === '1' || b.guardar_tarjeta === 'true') {
+          await conexion.query(
+            'INSERT INTO tarjetas_usuario (usuario_id, alias_banco, ultimos_4, titular, vencimiento, tipo) VALUES (?, ?, ?, ?, ?, ?)',
+            [usuarioId, banco, ultimos4, capitalizarTexto(titular), vencimiento, tipo]
+          );
+        }
+      }
+    } else if (b.pago === 'transferencia') {
+      detallePago = 'Transferencia bancaria / Billetera virtual';
+    } else {
+      detallePago = 'Efectivo al retirar en el local';
     }
 
     const items = [];
@@ -2414,9 +2476,9 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
 
     const [result] = await conexion.query(
       `INSERT INTO pedidos_web
-       (token_acceso, usuario_id, cliente, email, telefono, direccion, nota, pago, entrega, subtotal, descuento, costo_envio, total)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [token, usuarioId, clienteFormateado, emailLimpio, b.telefono.trim(), direccionFormateada, notaLimpia, b.pago, b.entrega, subtotal, descuento, envio, total]
+       (token_acceso, usuario_id, cliente, email, telefono, direccion, nota, pago, detalle_pago, entrega, subtotal, descuento, costo_envio, total)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [token, usuarioId, clienteFormateado, emailLimpio, b.telefono.trim(), direccionFormateada, notaLimpia, b.pago, detallePago, b.entrega, subtotal, descuento, envio, total]
     );
 
     for (const item of items) {
@@ -2456,6 +2518,7 @@ app.post('/api/pedidos', exigirSesion, async (req, res) => {
       cliente: clienteFormateado,
       email: emailLimpio,
       pago: b.pago,
+      detalle_pago: detallePago,
       entrega: b.entrega,
       direccion: direccionFormateada,
       nota: notaLimpia,
@@ -2497,7 +2560,7 @@ app.get('/api/pedidos/:numero', async (req, res) => {
 
   try {
     const [filas] = await poolConexiones.query(
-      `SELECT id AS numero, cliente, email, telefono, direccion, nota, pago, entrega, subtotal, descuento, costo_envio AS envio, total, estado
+      `SELECT id AS numero, cliente, email, telefono, direccion, nota, pago, detalle_pago, entrega, subtotal, descuento, costo_envio AS envio, total, estado
        FROM pedidos_web
        WHERE id = ? AND token_acceso = ?`,
       [numero, token]
