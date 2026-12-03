@@ -1,19 +1,163 @@
 <!doctype html>
 <html lang="es">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirmar pedido | Los Patos</title><link rel="stylesheet" href="checkout.css"></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Confirmar pedido | Los Patos</title>
+  <link rel="stylesheet" href="checkout.css">
+</head>
 <body>
-<header class="site-header"><a class="brand" href="index.html">Los Patos<span>.</span></a><nav><a href="catalogo.html">Productos</a><a href="carrito.html">← Volver al carrito</a></nav></header>
+<header class="site-header">
+  <a class="brand" href="index.html">Los Patos<span>.</span></a>
+  <nav>
+    <a href="catalogo.html">Productos</a>
+    <a href="carrito.html">← Volver al carrito</a>
+  </nav>
+</header>
+
 <main class="checkout-shell">
-  <div class="eyebrow">ÚLTIMO PASO</div><h1>Confirmar pedido</h1><p class="intro">Revisá tu compra y elegí cómo querés recibirla.</p>
+  <div class="eyebrow">ÚLTIMO PASO</div>
+  <h1>Confirmar pedido</h1>
+  <p class="intro">Revisá tu compra y elegí cómo querés pagar y recibirla.</p>
+
   <div class="checkout-columns">
     <form id="checkout-form" class="form-panel">
-      <section><h2>1. Método de pago</h2><label class="choice"><input type="radio" name="pago" value="transferencia" checked><span>Transferencia bancaria<small>Te indicaremos los datos para pagar luego de confirmar.</small></span></label><label class="choice"><input type="radio" name="pago" value="efectivo"><span>Efectivo al retirar en el local<small>Disponible únicamente con retiro en el local.</small></span></label></section>
-      <section><h2>2. Método de entrega</h2><div class="delivery-options"><label class="choice choice-box"><input type="radio" name="entrega" value="retiro" checked><span>Retiro en el local<small>Sin costo</small></span></label><label class="choice choice-box"><input type="radio" name="entrega" value="domicilio"><span>Envío a domicilio<small>Tarifa de ejemplo: $3.500</small></span></label></div></section>
-      <section><h2>3. Datos del cliente</h2><div class="fields"><label>Nombre y apellido<input id="cliente" name="cliente" autocomplete="name" minlength="2" maxlength="120" pattern="[A-Za-zÁÉÍÓÚáéíóúÑñ\s]+" title="Ingresá solo letras (mínimo 2 caracteres)" required></label><label>Correo electrónico<input name="email" type="email" autocomplete="email" maxlength="150" required></label><label>Teléfono<input name="telefono" type="tel" autocomplete="tel" maxlength="40" pattern="^\+?[0-9]{8,15}$" placeholder="Ej: 1122334455" title="Ingresá solo números sin espacios ni guiones (8 a 15 dígitos)" required></label><label id="direccion-box" hidden>Dirección para el envío<input name="direccion" autocomplete="street-address" minlength="5" maxlength="240" placeholder="Calle, número, piso, localidad"></label><label class="wide">Nota para el pedido (opcional)<textarea name="nota" rows="3" maxlength="500" placeholder="¿Querés aclararnos algo?"></textarea></label></div></section>
-      <p class="status" id="mensaje" role="alert"></p><button type="submit" class="primary" id="confirmar" disabled>Confirmar compra</button><p class="disclaimer">La confirmación registra el pedido. No realiza ningún cobro automático.</p>
-    </form>
-    <aside class="summary-panel"><h2>Tu pedido</h2><div id="items" class="items"></div><div class="sum-row"><span>Subtotal</span><strong id="subtotal">—</strong></div><div class="sum-row"><span>Envío</span><strong id="envio">Gratis</strong></div><div class="sum-row total"><span>Total</span><strong id="total">—</strong></div><p class="summary-note">Los importes se verifican nuevamente al confirmar.</p></aside>
-  </div>
-</main><footer>© 2026 Los Patos. Todos los derechos reservados.</footer><script src="checkout.js"></script>
-</body></html>
+      <section>
+        <h2>1. Método de pago</h2>
 
+        <label class="choice choice-box">
+          <input type="radio" name="pago" value="tarjeta" checked>
+          <span>
+            Tarjeta de crédito o débito
+            <small>Usá una tarjeta guardada en tu perfil o cargá una nueva.</small>
+          </span>
+        </label>
+
+        <div id="panel-tarjeta" class="payment-panel">
+          <div id="tarjetas-guardadas-box" hidden>
+            <p class="panel-subtitle">Tus tarjetas guardadas</p>
+            <div id="tarjetas-guardadas-list" class="saved-cards"></div>
+            <div id="cvv-guardada-box" class="card-fields single-field" hidden>
+              <label>
+                Código de seguridad (CVV)
+                <input id="cvv-guardada" name="cvv_guardada" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{3,4}" placeholder="Ej: 123" autocomplete="cc-csc">
+              </label>
+            </div>
+          </div>
+
+          <div id="nueva-tarjeta-box" class="card-fields">
+            <label>
+              Tipo de tarjeta
+              <select id="tarjeta-tipo" name="tarjeta_tipo">
+                <option value="debito">Débito</option>
+                <option value="credito">Crédito</option>
+              </select>
+            </label>
+            <label>
+              Banco o marca
+              <input id="tarjeta-banco" name="tarjeta_banco" type="text" maxlength="80" placeholder="Ej: Visa Galicia / Mastercard">
+            </label>
+            <label class="wide">
+              Número de tarjeta
+              <input id="tarjeta-numero" name="tarjeta_numero" type="text" inputmode="numeric" maxlength="19" placeholder="0000 0000 0000 0000" autocomplete="cc-number">
+            </label>
+            <label class="wide">
+              Nombre del titular (como figura en la tarjeta)
+              <input id="tarjeta-titular" name="tarjeta_titular" type="text" maxlength="120" placeholder="Nombre y apellido" autocomplete="cc-name">
+            </label>
+            <label>
+              Vencimiento (MM/AAAA)
+              <input id="tarjeta-vencimiento" name="tarjeta_vencimiento" type="text" inputmode="numeric" maxlength="7" placeholder="MM/AAAA" pattern="(0[1-9]|1[0-2])/[0-9]{4}" autocomplete="cc-exp">
+            </label>
+            <label>
+              Código de seguridad (CVV)
+              <input id="tarjeta-cvv" name="tarjeta_cvv" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{3,4}" placeholder="Ej: 123" autocomplete="cc-csc">
+            </label>
+            <label class="save-card-check wide">
+              <input id="guardar-tarjeta" name="guardar_tarjeta" type="checkbox" value="1">
+              <span>Guardar esta tarjeta en mi perfil (solo últimos 4 dígitos)</span>
+            </label>
+          </div>
+        </div>
+
+        <label class="choice choice-box">
+          <input type="radio" name="pago" value="transferencia">
+          <span>
+            Transferencia bancaria / Billetera virtual
+            <small>Pagá por CBU, Alias, Mercado Pago, MODO o Ualá luego de confirmar.</small>
+          </span>
+        </label>
+
+        <div id="panel-transferencia" class="payment-panel transfer-info" hidden>
+          Al confirmar el pedido te mostraremos el comprobante con los datos para transferir desde tu banco o billetera virtual.
+        </div>
+
+        <label class="choice choice-box">
+          <input type="radio" name="pago" value="efectivo">
+          <span>
+            Efectivo al retirar en el local
+            <small>Disponible únicamente con retiro en el local.</small>
+          </span>
+        </label>
+      </section>
+
+      <section>
+        <h2>2. Método de entrega</h2>
+        <div class="delivery-options">
+          <label class="choice choice-box">
+            <input type="radio" name="entrega" value="retiro" checked>
+            <span>Retiro en el local<small>Sin costo</small></span>
+          </label>
+          <label class="choice choice-box">
+            <input type="radio" name="entrega" value="domicilio">
+            <span>Envío a domicilio<small>Tarifa de ejemplo: $3.500</small></span>
+          </label>
+        </div>
+      </section>
+
+      <section>
+        <h2>3. Datos del cliente</h2>
+        <div class="fields">
+          <label>
+            Nombre y apellido
+            <input id="cliente" name="cliente" autocomplete="name" minlength="2" maxlength="120" pattern="[A-Za-zÁÉÍÓÚáéíóúÑñ\s]+" title="Ingresá solo letras (mínimo 2 caracteres)" required>
+          </label>
+          <label>
+            Correo electrónico
+            <input name="email" type="email" autocomplete="email" maxlength="150" required>
+          </label>
+          <label>
+            Teléfono
+            <input name="telefono" type="tel" autocomplete="tel" maxlength="40" pattern="^\+?[0-9]{8,15}$" placeholder="Ej: 1122334455" title="Ingresá solo números sin espacios ni guiones (8 a 15 dígitos)" required>
+          </label>
+          <label id="direccion-box" hidden>
+            Dirección para el envío
+            <input name="direccion" autocomplete="street-address" minlength="5" maxlength="240" placeholder="Calle, número, piso, localidad">
+          </label>
+          <label class="wide">
+            Nota para el pedido (opcional)
+            <textarea name="nota" rows="3" maxlength="500" placeholder="¿Querés aclararnos algo?"></textarea>
+          </label>
+        </div>
+      </section>
+
+      <p class="status" id="mensaje" role="alert"></p>
+      <button type="submit" class="primary" id="confirmar" disabled>Confirmar compra</button>
+      <p class="disclaimer">La confirmación registra el pedido. No realiza ningún cobro automático.</p>
+    </form>
+
+    <aside class="summary-panel">
+      <h2>Tu pedido</h2>
+      <div id="items" class="items"></div>
+      <div class="sum-row"><span>Subtotal</span><strong id="subtotal">—</strong></div>
+      <div class="sum-row"><span>Envío</span><strong id="envio">Gratis</strong></div>
+      <div class="sum-row total"><span>Total</span><strong id="total">—</strong></div>
+      <p class="summary-note">Los importes se verifican nuevamente al confirmar.</p>
+    </aside>
+  </div>
+</main>
+
+<footer>© 2026 Los Patos. Todos los derechos reservados.</footer>
+<script src="checkout.js"></script>
+</body>
+</html>
