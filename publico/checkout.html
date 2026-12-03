@@ -18,7 +18,7 @@
 <main class="checkout-shell">
   <div class="eyebrow">ÚLTIMO PASO</div>
   <h1>Confirmar pedido</h1>
-  <p class="intro">Revisá tu compra y elegí cómo querés pagar y recibirla.</p>
+  <p class="intro">Revisá tu compra y elegí cómo querés recibirla.</p>
 
   <div class="checkout-columns">
     <form id="checkout-form" class="form-panel">
@@ -26,79 +26,16 @@
         <h2>1. Método de pago</h2>
 
         <label class="choice choice-box">
-          <input type="radio" name="pago" value="tarjeta" checked>
-          <span>
-            Tarjeta de crédito o débito
-            <small>Usá una tarjeta guardada en tu perfil o cargá una nueva.</small>
-          </span>
-        </label>
-
-        <div id="panel-tarjeta" class="payment-panel">
-          <div id="tarjetas-guardadas-box" hidden>
-            <p class="panel-subtitle">Tus tarjetas guardadas</p>
-            <div id="tarjetas-guardadas-list" class="saved-cards"></div>
-            <div id="cvv-guardada-box" class="card-fields single-field" hidden>
-              <label>
-                Código de seguridad (CVV)
-                <input id="cvv-guardada" name="cvv_guardada" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{3,4}" placeholder="Ej: 123" autocomplete="cc-csc">
-              </label>
-            </div>
-          </div>
-
-          <div id="nueva-tarjeta-box" class="card-fields">
-            <label>
-              Tipo de tarjeta
-              <select id="tarjeta-tipo" name="tarjeta_tipo">
-                <option value="debito">Débito</option>
-                <option value="credito">Crédito</option>
-              </select>
-            </label>
-            <label>
-              Marca detectada
-              <input id="tarjeta-banco" name="tarjeta_banco" type="text" maxlength="80" placeholder="Se detecta automáticamente" readonly>
-            </label>
-            <label class="wide">
-              Número de tarjeta
-              <input id="tarjeta-numero" name="tarjeta_numero" type="text" inputmode="numeric" maxlength="19" placeholder="0000 0000 0000 0000" autocomplete="cc-number">
-            </label>
-            <label class="wide">
-              Nombre del titular (como figura en la tarjeta)
-              <input id="tarjeta-titular" name="tarjeta_titular" type="text" maxlength="120" placeholder="Nombre y apellido" autocomplete="cc-name">
-            </label>
-            <label>
-              Vencimiento (MM/AAAA)
-              <input id="tarjeta-vencimiento" name="tarjeta_vencimiento" type="text" inputmode="numeric" maxlength="7" placeholder="MM/AAAA" pattern="(0[1-9]|1[0-2])/[0-9]{4}" autocomplete="cc-exp">
-            </label>
-            <label>
-              Código de seguridad (CVV)
-              <input id="tarjeta-cvv" name="tarjeta_cvv" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{3,4}" placeholder="Ej: 123" autocomplete="cc-csc">
-            </label>
-            <label class="save-card-check wide">
-              <input id="guardar-tarjeta" name="guardar_tarjeta" type="checkbox" value="1">
-              <span>Guardar esta tarjeta en mi perfil (solo últimos 4 dígitos)</span>
-            </label>
-          </div>
-        </div>
-
-        <label class="choice choice-box">
-          <input type="radio" name="pago" value="transferencia">
+          <input type="radio" name="pago" value="transferencia" checked>
           <span>
             Transferencia bancaria / Billetera virtual
             <small>Pagá por CBU, Alias, Mercado Pago, MODO o Ualá luego de confirmar.</small>
           </span>
         </label>
 
-        <div id="panel-transferencia" class="payment-panel transfer-info" hidden>
+        <div id="panel-transferencia" class="payment-panel transfer-info">
           Al confirmar el pedido te mostraremos el comprobante con los datos para transferir desde tu banco o billetera virtual.
         </div>
-
-        <label class="choice choice-box">
-          <input type="radio" name="pago" value="efectivo">
-          <span>
-            Efectivo al retirar en el local
-            <small>Disponible únicamente con retiro en el local.</small>
-          </span>
-        </label>
       </section>
 
       <section>
